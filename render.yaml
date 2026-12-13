@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: legallink-tepuy
+    runtime: node
+    plan: free
+    region: ohio
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /estado
+    envVars:
+      - key: NODE_VERSION
+        value: "20"
+      - key: CLIO_CLIENT_ID
+        sync: false
+      - key: CLIO_CLIENT_SECRET
+        sync: false
+      - key: CLIO_REDIRECT_URI
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
