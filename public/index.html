@@ -9,14 +9,21 @@
 </head>
 <body>
   <a class="skip" href="#main">Saltar al contenido</a>
-  <header class="top" id="top" hidden>
-    <a class="brand" href="#/" aria-label="LegalLink, inicio">
-      <img src="/logo-blanco.svg" alt="" width="30" height="30"><span>Legal<b>Link</b></span>
-    </a>
-    <nav id="nav" aria-label="Principal"></nav>
-    <div class="who" id="who"></div>
-  </header>
-  <main id="main" tabindex="-1"></main>
+  <div class="shell" id="shell" hidden>
+    <aside class="side">
+      <a class="brand" href="#/" aria-label="LegalLink, inicio"><img src="/logo.svg" alt="" width="26" height="26"><span>Legal<b>Link</b></span></a>
+      <nav id="nav" aria-label="Principal"></nav>
+      <div class="pie">Clínica Jurídica · Clio + Abu</div>
+    </aside>
+    <header class="bar">
+      <div class="search"><span class="ms" aria-hidden="true">search</span>Clínica Jurídica LegalLink</div>
+      <div class="sp"></div>
+      <a class="iconbtn" href="#/nuevo" title="Registrar solicitante" aria-label="Registrar solicitante"><span class="ms" aria-hidden="true">add</span></a>
+      <div class="who" id="who"></div>
+    </header>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <div id="solo"></div>
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
   <script src="/app.js"></script>
 </body>
