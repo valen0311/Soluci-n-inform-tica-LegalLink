@@ -7,7 +7,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const C = require('./src/config');
 
-const MOCK = process.env.CLIO_MOCK === '1';
+const MOCK = process.env.CLIO_MOCK === '1' || process.argv.includes('--demo');
 const clio = MOCK ? require('./src/mock') : require('./src/clio');
 const app = express();
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });

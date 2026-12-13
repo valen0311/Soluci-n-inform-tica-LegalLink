@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "CLIO_MOCK=1 node server.js"
+    "dev": "node server.js --demo"
   },
   "engines": { "node": ">=18" },
   "dependencies": {
