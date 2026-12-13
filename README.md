@@ -37,7 +37,11 @@ npm run dev        # modo de desarrollo con datos de ejemplo (sin Clio)
 # abre http://localhost:3000 y entra como estudiante o profesor
 ```
 
-Con Clio real: copia `.env.example` a `.env`, completa las claves y ejecuta `npm start`.
+Con Clio real (en la laptop, sin publicar en internet):
+
+1. En Clio: Ajustes → Aplicaciones de desarrollador → nueva aplicación con *Redirect URI* `http://localhost:3000/auth/callback`.
+2. Copia `.env.example` como `.env` y pega el *Client ID* y el *Client Secret*.
+3. Ejecuta `npm start` y abre `http://localhost:3000`.
 
 ## Publicar en Render
 

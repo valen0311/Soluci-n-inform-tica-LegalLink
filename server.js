@@ -2,6 +2,14 @@
 // Capa de presentación: /public (HTML/CSS/JS)
 // Capa de lógica: este archivo (reglas de rol, precondiciones, flujo de valor)
 // Capa de datos: Clio Manage vía API REST v4 (no hay base de datos propia)
+// Lee el archivo .env si existe (claves de Clio; nunca se sube a GitHub)
+const fs = require('fs');
+if (fs.existsSync(__dirname + '/.env')) {
+  for (const line of fs.readFileSync(__dirname + '/.env', 'utf8').split(/\r?\n/)) {
+    const m = /^\s*([A-Z_]+)\s*=\s*(.*)\s*$/.exec(line);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+}
 const express = require('express');
 const crypto = require('crypto');
 const multer = require('multer');
@@ -31,7 +39,7 @@ app.use((req, res, next) => {
   if (!sid || !sessions.has(sid)) {
     sid = crypto.randomBytes(24).toString('base64url');
     sessions.set(sid, {});
-    res.setHeader('Set-Cookie', `ll_sid=${encodeURIComponent(sign(sid))}; Path=/; HttpOnly; SameSite=Lax${MOCK ? '' : '; Secure'}; Max-Age=604800`);
+    res.setHeader('Set-Cookie', `ll_sid=${encodeURIComponent(sign(sid))}; Path=/; HttpOnly; SameSite=Lax${(process.env.CLIO_REDIRECT_URI || '').startsWith('https') ? '; Secure' : ''}; Max-Age=604800`);
   }
   req.sid = sid; req.s = sessions.get(sid);
   next();
