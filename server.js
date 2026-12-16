@@ -387,7 +387,7 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
   if (!puedeVer(u, caso)) throw bad('Este expediente no está asignado a ti');
   if (caso.estado !== 'Open') throw bad('El expediente ya está cerrado');
   const f = caso.faseActual, conc = caso.proceso === 'conciliacion', id = raw.id;
-  const docs = () => clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id,name' } });
+  const docs = () => clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id,name,updated_at' } });
   let msg;
 
   if (d.accion === 'elegibilidad' && f === 0) {
@@ -443,7 +443,13 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
     await nota(req.s, id, 'Decisión de redacción', d.redacta ? 'Se redactará el documento legal respectivo.' : 'Se redactará la asesoría para el solicitante.');
     await moverFase(req.s, raw, 3); msg = 'Análisis jurídico completado';
   } else if (d.accion === 'enviarRevision' && f === 3) {
-    if (!(await docs()).some((x) => !/certificaci[oó]n de ingresos|citaci[oó]n|acuse|oficio|copia del expediente/i.test(x.name))) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
+    // El borrador debe haberse subido (o actualizado con una nueva versión) DESPUÉS de decidir la redacción
+    // o de las últimas observaciones del profesor: así no cuentan los recaudos subidos antes.
+    const ns = await clio.call(req.s, 'GET', 'notes', { query: { matter_id: id, type: 'Matter', fields: 'id,subject,created_at' } });
+    const desde = Math.max(0, ...ns.filter((n) => /decisi[oó]n de redacci[oó]n|observaciones de/i.test(n.subject)).map((n) => Date.parse(n.created_at)));
+    const ds = await docs();
+    const valido = (x) => !/certificaci[oó]n de ingresos|citaci[oó]n|acuse|oficio|copia del expediente/i.test(x.name) && (!desde || Date.parse(x.updated_at) > desde);
+    if (!ds.some(valido)) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
     await moverFase(req.s, raw, 4); msg = 'Enviado a revisión del profesor';
   } else if (d.accion === 'revision' && f === 4) {
     if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor revisa y aprueba');

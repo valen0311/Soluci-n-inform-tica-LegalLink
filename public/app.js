@@ -607,8 +607,14 @@ async function abu(casoId) {
     const pend = c.actividades.filter((t) => t.status !== 'complete').map((t) => `- ${t.name} (plazo ${t.due_at})`).join('\n') || '- Ninguna';
     const notas = c.notas.filter((n) => /entrevista/i.test(n.subject)).map((n) => n.detail).join('\n') || 'Sin entrevista registrada.';
     const texto = `Actúa como asesor de una clínica jurídica en Venezuela. Analiza este caso con base en la legislación venezolana vigente y cita los artículos aplicables.\n\nExpediente: ${c.numero}\nServicio: ${c.area}\nMateria: ${c.materia || 'no indicada'}\nHechos: ${c.descripcion}\nEntrevista: ${notas}\n${c.contrapartes.length ? `Contraparte: ${c.contrapartes.map((p) => p.name).join(', ')}\n` : ''}Fase actual: ${sinNum(c.fases[c.faseActual])}\nActividades pendientes:\n${pend}\n\nIndica: 1) normas aplicables, 2) derechos y obligaciones de las partes, 3) recomendación para el solicitante.`;
-    await navigator.clipboard.writeText(texto);
-    toast('Contexto copiado: pégalo en Abu');
+    try { await navigator.clipboard.writeText(texto); toast('Contexto copiado: pégalo en Abu'); }
+    catch {
+      // Respaldo si el navegador niega el portapapeles: copia desde un cuadro de texto y lo deja visible
+      let ta = $('#ctxTexto');
+      if (!ta) { ta = document.createElement('textarea'); ta.id = 'ctxTexto'; ta.rows = 6; ta.setAttribute('aria-label', 'Contexto del caso para Abu'); ta.style.width = '100%'; $('#ctx').after(ta); }
+      ta.value = texto; ta.focus(); ta.select();
+      toast(document.execCommand('copy') ? 'Contexto copiado: pégalo en Abu' : 'Texto seleccionado: cópialo con Ctrl+C y pégalo en Abu');
+    }
   }));
   $('#guardar').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el análisis');
