@@ -1,7 +1,8 @@
 // LegalLink · servidor del portal (Node.js + Express)
 // Capa de presentación: /public (HTML/CSS/JS)
-// Capa de lógica: este archivo (reglas de rol, precondiciones, flujo de valor)
+// Capa de lógica: este archivo (roles, precondiciones y flujo de los procesos de Asesoría y Conciliación)
 // Capa de datos: Clio Manage vía API REST v4 (no hay base de datos propia)
+
 // Lee el archivo .env si existe (claves de Clio; nunca se sube a GitHub)
 const fs = require('fs');
 if (fs.existsSync(__dirname + '/.env')) {
@@ -12,6 +13,7 @@ if (fs.existsSync(__dirname + '/.env')) {
 }
 const express = require('express');
 const crypto = require('crypto');
+const path = require('path');
 const multer = require('multer');
 const C = require('./src/config');
 
@@ -28,9 +30,9 @@ app.use((req, res, next) => {
   if (!MOCK && /^localhost(:\d+)?$/.test(req.headers.host || '')) return res.redirect(`http://127.0.0.1:${PORT}${req.originalUrl}`);
   next();
 });
-app.use(express.json({ limit: '1mb' }));
+app.use(express.json({ limit: '2mb' }));
 
-// ---------- Sesiones (en memoria; cookie firmada, httpOnly y segura) ----------
+// ---------- Sesiones (en memoria; cookie firmada y httpOnly) ----------
 const sessions = new Map();
 const sign = (v) => v + '.' + crypto.createHmac('sha256', SECRET).update(v).digest('base64url');
 function readSid(req) {
@@ -49,8 +51,6 @@ app.use((req, res, next) => {
   req.sid = sid; req.s = sessions.get(sid);
   next();
 });
-
-// Cabeceras de seguridad. Abu se muestra en un iframe (frame-src).
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', `default-src 'self'; frame-src ${C.ABU_URL}; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data:`);
   res.setHeader('X-Frame-Options', 'DENY');
@@ -58,16 +58,61 @@ app.use((req, res, next) => {
   next();
 });
 
-// ---------- Inicio de sesión con Clio (OAuth 2.0) ----------
-async function loadProfile(s) {
-  const me = await clio.call(s, 'GET', 'users/who_am_i', { query: { fields: 'id,name,subscription_type,roles' } });
-  const groups = await clio.call(s, 'GET', 'groups', { query: { user_id: me.id, fields: 'id,name' } });
-  const names = groups.map((g) => g.name);
-  let rol = 'estudiante';
-  if (names.includes(C.GRUPOS.profesores)) rol = 'profesor';
-  else if ((me.roles || []).includes('admin')) rol = 'coordinador';
-  s.user = { id: me.id, nombre: me.name, rol };
+// ---------- Roles (desde los grupos de Clio) ----------
+let usuariosCache = null;
+async function usuarios(s) {
+  if (usuariosCache && usuariosCache.t > Date.now() - 300000) return usuariosCache.lista;
+  const us = await clio.call(s, 'GET', 'users', { query: { fields: 'id,name,subscription_type,enabled,roles' } });
+  const lista = await Promise.all(us.filter((u) => u.enabled !== false).map(async (u) => {
+    const gs = await clio.call(s, 'GET', 'groups', { query: { user_id: u.id, fields: 'id,name' } });
+    const n = gs.map((g) => g.name);
+    const rol = n.includes(C.GRUPOS.profesores) ? 'profesor' : n.includes(C.GRUPOS.estudiantes) ? 'estudiante' : (u.roles || []).includes('admin') ? 'coordinador' : 'estudiante';
+    return { id: u.id, nombre: u.name, rol };
+  }));
+  usuariosCache = { t: Date.now(), lista };
+  return lista;
 }
+async function loadProfile(s) {
+  const me = await clio.call(s, 'GET', 'users/who_am_i', { query: { fields: 'id,name' } });
+  const u = (await usuarios(s)).find((x) => x.id === me.id) || { id: me.id, nombre: me.name, rol: 'estudiante' };
+  s.user = u;
+  if (u.rol !== 'estudiante') sincronizarPlantillas(s).catch((e) => console.warn('Plantillas:', e.message));
+}
+
+// Sube a Clio las plantillas de /plantillas que aún no existan (salidas de los procesos)
+let plantillasCache = null;
+async function plantillas(s) {
+  if (!plantillasCache) {
+    const ts = await clio.call(s, 'GET', 'document_templates', { query: { fields: 'id,filename', limit: 200 } });
+    plantillasCache = Object.fromEntries(ts.map((t) => [t.filename, t.id]));
+  }
+  return plantillasCache;
+}
+async function sincronizarPlantillas(s) {
+  const existentes = await plantillas(s);
+  for (const nombre of Object.values(C.PLANTILLAS)) {
+    if (existentes[nombre]) continue;
+    const archivo = path.join(__dirname, 'plantillas', nombre.replace(/ /g, '_').normalize('NFD').replace(/[̀-ͯ]/g, ''));
+    if (!fs.existsSync(archivo)) continue;
+    const t = await clio.call(s, 'POST', 'document_templates', { query: { fields: 'id,filename' }, body: { file: fs.readFileSync(archivo).toString('base64'), filename: nombre, document_category: { id: C.CATEGORIA_ACTAS } } });
+    existentes[nombre] = t.id;
+    console.log('Plantilla creada en Clio:', nombre);
+  }
+}
+async function generarDocumento(s, matterId, clave, nombre, formato = 'pdf') {
+  const ids = await plantillas(s);
+  const tplId = ids[C.PLANTILLAS[clave]];
+  if (!tplId) throw bad(`Falta la plantilla «${C.PLANTILLAS[clave]}» en Clio`);
+  const a = await clio.call(s, 'POST', 'document_automations', { query: { fields: 'id,state' }, body: { document_template: { id: tplId }, matter: { id: Number(matterId) }, filename: nombre, formats: [formato] } });
+  for (let i = 0; i < 10 && a.state !== 'completed' && a.state !== 'failed'; i++) {
+    await new Promise((r) => setTimeout(r, 1500));
+    Object.assign(a, await clio.call(s, 'GET', `document_automations/${a.id}`, { query: { fields: 'id,state' } }));
+  }
+  if (a.state === 'failed') throw bad('Clio no pudo generar el documento');
+  return a;
+}
+
+// ---------- Inicio de sesión con Clio (OAuth 2.0) ----------
 app.get('/auth/login', async (req, res) => {
   if (MOCK) {
     const who = { estudiante: 'diego', profesor: 'adriangel', coordinador: 'valentina' }[req.query.como] || 'diego';
@@ -84,7 +129,7 @@ app.get('/auth/callback', async (req, res) => {
     delete req.s.state;
     await loadProfile(req.s);
     res.redirect('/');
-  } catch (e) { console.error(e); res.redirect('/?error=clio'); }
+  } catch (e) { console.error(e.message); res.redirect('/?error=clio'); }
 });
 app.get('/estado', (req, res) => res.json({ mock: MOCK }));
 app.get('/auth/logout', (req, res) => { sessions.delete(req.sid); res.redirect('/'); });
@@ -92,10 +137,14 @@ app.get('/auth/logout', (req, res) => { sessions.delete(req.sid); res.redirect('
 // ---------- Utilidades ----------
 const api = express.Router();
 api.use((req, res, next) => (req.s.user ? next() : res.status(401).json({ error: 'Inicia sesión con Clio' })));
-const soloProfesor = (req, res, next) => (req.s.user.rol !== 'estudiante' ? next() : res.status(403).json({ error: 'Solo el profesor puede hacer esto' }));
+const rol = (...r) => (req, res, next) => (r.includes(req.s.user.rol) ? next() : res.status(403).json({ error: 'Tu rol no permite esta acción' }));
+const supervisor = rol('profesor', 'coordinador');
 const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error(e.message); res.status(e.status && e.status < 500 ? 400 : e.status === 503 ? 503 : 500).json({ error: e.message }); });
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const hoy = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
+const txt = (v) => (typeof v === 'string' ? v.trim() : '');
+const CEDULA = /^[VE]-?\d{6,9}$/i;
+const normCedula = (c) => { const m = /^([VE])-?(\d+)$/i.exec(c.replace(/\./g, '')); return m ? `${m[1].toUpperCase()}-${m[2]}` : c; };
 
 const MATTER_FIELDS = 'id,display_number,status,open_date,close_date,description,client{id,name},practice_area{id,name},matter_stage{id,name},responsible_attorney{id,name},responsible_staff{id,name},custom_field_values{id,value,field_name,custom_field}';
 const stageCache = {};
@@ -104,17 +153,19 @@ async function stagesFor(s, areaId) {
   return stageCache[areaId];
 }
 const nombreOpcion = (campo, valor) => Object.entries(C.OPCIONES[campo]).find(([, v]) => v === valor)?.[0] || null;
+const cfv = (lista, id) => (lista || []).find((v) => v.custom_field?.id === id);
 async function shapeMatter(s, m) {
-  const cf = (id) => m.custom_field_values?.find((v) => v.custom_field?.id === id);
   const fases = await stagesFor(s, m.practice_area.id);
   const idx = fases.findIndex((f) => f.id === m.matter_stage?.id);
   return {
     id: m.id, numero: m.display_number, estado: m.status, apertura: m.open_date, cierre: m.close_date,
-    descripcion: m.description, solicitante: m.client?.name, area: m.practice_area.name, areaId: m.practice_area.id,
+    descripcion: m.description, solicitante: m.client, area: m.practice_area.name, areaId: m.practice_area.id,
+    proceso: m.practice_area.id === C.AREAS.conciliacion ? 'conciliacion' : 'asesoria',
     profesor: m.responsible_attorney, estudiante: m.responsible_staff,
-    materia: nombreOpcion('materia', cf(C.CAMPOS.materia)?.value), sede: nombreOpcion('sede', cf(C.CAMPOS.sede)?.value),
-    resultado: nombreOpcion('resultado', cf(C.CAMPOS.resultado)?.value),
-    fases: fases.map((f) => f.name), faseActual: idx,
+    materia: nombreOpcion('materia', cfv(m.custom_field_values, C.CAMPOS.materia)?.value),
+    sede: nombreOpcion('sede', cfv(m.custom_field_values, C.CAMPOS.sede)?.value),
+    resultado: nombreOpcion('resultado', cfv(m.custom_field_values, C.CAMPOS.resultado)?.value),
+    fases: fases.map((f) => f.name), faseActual: Math.max(idx, 0),
   };
 }
 async function getMatter(s, id) {
@@ -126,83 +177,236 @@ async function moverFase(s, m, idx) {
   await clio.call(s, 'PATCH', `matters/${m.id}`, { body: { matter_stage: { id: fases[idx].id } } });
 }
 const nota = (s, matterId, subject, detail) => clio.call(s, 'POST', 'notes', { body: { type: 'Matter', matter: { id: Number(matterId) }, subject, detail } });
+// Escribe un campo personalizado: si ya tiene registro se actualiza por su id, si no se crea
+const valorCampo = (lista, campoId, valor) => { const a = cfv(lista, campoId); return a?.id ? { id: a.id, value: valor } : { custom_field: { id: campoId }, value: valor }; };
+async function cerrar(s, raw, resultado) {
+  await clio.call(s, 'PATCH', `matters/${raw.id}`, { body: { status: 'Closed', close_date: hoy(), custom_field_values: [valorCampo(raw.custom_field_values, C.CAMPOS.resultado, C.OPCIONES.resultado[resultado])] } });
+}
+const puedeVer = (u, caso) => u.rol !== 'estudiante' || caso.estudiante?.id === u.id;
 
-api.get('/me', (req, res) => res.json({ ...req.s.user, abu: C.ABU_URL, opciones: { materia: Object.keys(C.OPCIONES.materia), sede: Object.keys(C.OPCIONES.sede) }, resultadosPorArea: C.RESULTADOS_POR_AREA, areas: C.AREAS, mock: MOCK }));
+// ---------- Contactos (personas: solicitantes y contrapartes) ----------
+const CONTACT_FIELDS = 'id,name,first_name,last_name,date_of_birth,created_at,email_addresses{name,address,default_email},phone_numbers{name,number,default_number},addresses{name,street,city,province,country},custom_field_values{id,value,field_name,custom_field}';
+function shapeContacto(c) {
+  const ad = c.addresses?.[0] || {};
+  return {
+    id: c.id, nombre: c.name, nombres: c.first_name, apellidos: c.last_name, nacimiento: c.date_of_birth,
+    correo: c.email_addresses?.[0]?.address || '', telefono: c.phone_numbers?.[0]?.number || '',
+    direccion: ad.street || '', ciudad: ad.city || '', estado: ad.province || '',
+    cedula: cfv(c.custom_field_values, C.CAMPOS.cedula)?.value || '',
+    ingresos: nombreOpcion('ingresos', cfv(c.custom_field_values, C.CAMPOS.ingresos)?.value),
+    creado: c.created_at,
+  };
+}
+function bodyContacto(d, actual) {
+  const nombres = txt(d.nombres), apellidos = txt(d.apellidos), cedula = txt(d.cedula);
+  if (!nombres || !apellidos) throw bad('Escribe los nombres y los apellidos');
+  if (!CEDULA.test(cedula.replace(/\./g, ''))) throw bad('La cédula debe tener el formato V-12345678');
+  if (d.correo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.correo)) throw bad('El correo no es válido');
+  if (d.telefono && !/^[+\d\s()-]{7,20}$/.test(d.telefono)) throw bad('El teléfono no es válido');
+  if (d.nacimiento && !/^\d{4}-\d{2}-\d{2}$/.test(d.nacimiento)) throw bad('La fecha de nacimiento no es válida');
+  const body = {
+    type: 'Person', first_name: nombres, last_name: apellidos, date_of_birth: d.nacimiento || null,
+    custom_field_values: [valorCampo(actual?.custom_field_values, C.CAMPOS.cedula, normCedula(cedula))],
+  };
+  if (d.ingresos) {
+    if (!C.OPCIONES.ingresos[d.ingresos]) throw bad('Elige un nivel de ingresos válido');
+    body.custom_field_values.push(valorCampo(actual?.custom_field_values, C.CAMPOS.ingresos, C.OPCIONES.ingresos[d.ingresos]));
+  }
+  if (d.correo) body.email_addresses = [{ name: 'Home', address: txt(d.correo), default_email: true }];
+  if (d.telefono) body.phone_numbers = [{ name: 'Mobile', number: txt(d.telefono), default_number: true }];
+  if (d.direccion || d.ciudad) body.addresses = [{ name: 'Home', street: txt(d.direccion), city: txt(d.ciudad), province: txt(d.estado), country: 'Venezuela' }];
+  return body;
+}
+api.get('/contactos', wrap(async (req, res) => {
+  const cs = await clio.call(req.s, 'GET', 'contacts', { query: { type: 'Person', fields: CONTACT_FIELDS, limit: 200, order: 'name(asc)' } });
+  res.json(cs.map(shapeContacto));
+}));
+api.get('/contactos/:id', wrap(async (req, res) => {
+  const c = await clio.call(req.s, 'GET', `contacts/${req.params.id}`, { query: { fields: CONTACT_FIELDS } });
+  const ms = await clio.call(req.s, 'GET', 'matters', { query: { client_id: req.params.id, fields: MATTER_FIELDS } });
+  const casos = (await Promise.all(ms.map((m) => shapeMatter(req.s, m)))).filter((x) => puedeVer(req.s.user, x));
+  res.json({ ...shapeContacto(c), casos });
+}));
+api.post('/contactos', wrap(async (req, res) => {
+  const c = await clio.call(req.s, 'POST', 'contacts', { query: { fields: 'id,name' }, body: bodyContacto(req.body) });
+  res.json(c);
+}));
+api.patch('/contactos/:id', wrap(async (req, res) => {
+  const actual = await clio.call(req.s, 'GET', `contacts/${req.params.id}`, { query: { fields: 'id,custom_field_values{id,value,custom_field}' } });
+  res.json(await clio.call(req.s, 'PATCH', `contacts/${req.params.id}`, { query: { fields: 'id,name' }, body: bodyContacto(req.body, actual) }));
+}));
 
-// RF-07: casos (Clio ya filtra por permisos: cada usuario ve solo los de su comisión)
+// ---------- Datos generales ----------
+api.get('/me', wrap(async (req, res) => {
+  res.json({ ...req.s.user, abu: C.ABU_URL, mock: MOCK, opciones: { materia: Object.keys(C.OPCIONES.materia), sede: Object.keys(C.OPCIONES.sede), ingresos: Object.keys(C.OPCIONES.ingresos) }, resultadosPorArea: C.RESULTADOS_POR_AREA, areas: C.AREAS });
+}));
+api.get('/usuarios', wrap(async (req, res) => res.json(await usuarios(req.s))));
+
+// ---------- Expedientes ----------
 api.get('/casos', wrap(async (req, res) => {
   const ms = await clio.call(req.s, 'GET', 'matters', { query: { fields: MATTER_FIELDS, limit: 200, order: 'id(desc)' } });
-  let casos = await Promise.all(ms.map((m) => shapeMatter(req.s, m)));
-  if (req.s.user.rol === 'estudiante') casos = casos.filter((c) => c.estudiante?.id === req.s.user.id);
+  const casos = (await Promise.all(ms.map((m) => shapeMatter(req.s, m)))).filter((c) => puedeVer(req.s.user, c));
   res.json(casos);
 }));
 
 api.get('/casos/:id', wrap(async (req, res) => {
-  const id = req.params.id, q = (fields) => ({ query: { matter_id: id, fields } });
-  const [{ caso }, actividades, documentos, notas, audiencias] = await Promise.all([
-    getMatter(req.s, id),
-    clio.call(req.s, 'GET', 'tasks', q('id,name,due_at,status,assignee{id,name}')),
-    clio.call(req.s, 'GET', 'documents', q('id,name,updated_at,latest_document_version{version_number}')),
-    clio.call(req.s, 'GET', 'notes', { query: { matter_id: id, type: 'Matter', fields: 'id,subject,detail,created_at,author{name}' } }),
-    clio.call(req.s, 'GET', 'calendar_entries', q('id,summary,start_at,end_at,location')),
+  const id = req.params.id, q = (fields, extra = {}) => ({ query: { matter_id: id, fields, ...extra } });
+  const { caso } = await getMatter(req.s, id);
+  if (!puedeVer(req.s.user, caso)) throw Object.assign(new Error('Este expediente no está asignado a ti'), { status: 403 });
+  const [actividades, documentos, notas, audiencias, relaciones, solicitante] = await Promise.all([
+    clio.call(req.s, 'GET', 'tasks', q('id,name,description,priority,due_at,status,completed_at,assignee{id,name}')),
+    clio.call(req.s, 'GET', 'documents', q('id,name,created_at,updated_at,latest_document_version{version_number}')),
+    clio.call(req.s, 'GET', 'notes', q('id,subject,detail,created_at,author{name}', { type: 'Matter' })),
+    clio.call(req.s, 'GET', 'calendar_entries', q('id,summary,description,start_at,end_at,location')),
+    clio.call(req.s, 'GET', 'relationships', q('id,description,contact{id,name}')),
+    caso.solicitante?.id ? clio.call(req.s, 'GET', `contacts/${caso.solicitante.id}`, { query: { fields: CONTACT_FIELDS } }).then(shapeContacto) : null,
   ]);
-  res.json({ ...caso, actividades, documentos, notas: notas.sort((a, b) => b.created_at.localeCompare(a.created_at)), audiencias });
+  res.json({ ...caso, solicitante, actividades, documentos, notas: notas.sort((a, b) => b.created_at.localeCompare(a.created_at)), audiencias, contrapartes: relaciones.filter((r) => /contraparte/i.test(r.description || '')).map((r) => ({ relacion: r.id, ...r.contact })) });
 }));
 
-// RF-05: registrar solicitante y expediente (2 campos de texto + listas)
+// RF-05 + RF-06: registro del expediente (solicitante, contraparte, responsables)
+async function contactoId(s, dato, etiqueta) {
+  if (dato?.id) return Number(dato.id);
+  if (dato?.nuevo) return (await clio.call(s, 'POST', 'contacts', { query: { fields: 'id' }, body: bodyContacto(dato.nuevo) })).id;
+  throw bad(`Elige o registra ${etiqueta}`);
+}
 api.post('/casos', wrap(async (req, res) => {
-  const { nombre, apellido, cedula, area, materia, sede, descripcion } = req.body;
-  if (!nombre?.trim() || !apellido?.trim()) throw bad('Escribe el nombre y el apellido del solicitante');
-  if (!/^[VE]-?\d{6,9}$/i.test(cedula || '')) throw bad('La cédula debe tener el formato V-12345678');
-  if (!C.AREAS[area]) throw bad('Elige el área: asesoría o conciliación');
-  if (!C.OPCIONES.materia[materia] || !C.OPCIONES.sede[sede]) throw bad('Elige la materia y la sede');
-  if (!descripcion?.trim() || descripcion.trim().length < 15) throw bad('Describe el caso en al menos una frase');
-  const contacto = await clio.call(req.s, 'POST', 'contacts', { query: { fields: 'id,name' }, body: {
-    type: 'Person', first_name: nombre.trim(), last_name: apellido.trim(),
-    custom_field_values: [{ custom_field: { id: C.CAMPOS.cedula }, value: cedula.toUpperCase() }],
-  } });
-  const body = {
-    client: { id: contacto.id }, description: descripcion.trim(), practice_area: { id: C.AREAS[area] },
-    status: 'Open', open_date: hoy(), group: { id: C.GRUPO_COMISION },
+  const d = req.body, u = req.s.user;
+  if (!C.AREAS[d.area]) throw bad('Elige el área: asesoría o conciliación');
+  if (!C.OPCIONES.materia[d.materia] || !C.OPCIONES.sede[d.sede]) throw bad('Elige la materia y la sede');
+  if (txt(d.descripcion).length < 15) throw bad('Describe la necesidad del solicitante en al menos una frase');
+  if (d.apertura && (!/^\d{4}-\d{2}-\d{2}$/.test(d.apertura) || d.apertura > hoy())) throw bad('La fecha de apertura no puede ser futura');
+  const equipo = await usuarios(req.s);
+  const profesor = equipo.find((x) => x.id === Number(d.profesorId) && x.rol === 'profesor');
+  if (!profesor) throw bad('Asigna un profesor asesor');
+  const estudianteId = u.rol === 'estudiante' ? u.id : Number(d.estudianteId);
+  if (!equipo.find((x) => x.id === estudianteId && x.rol === 'estudiante')) throw bad('Asigna un estudiante responsable');
+  if (d.area === 'conciliacion' && !d.contraparte) throw bad('La conciliación necesita una contraparte');
+  const clienteId = await contactoId(req.s, d.solicitante, 'al solicitante');
+  const contraparteId = d.area === 'conciliacion' ? await contactoId(req.s, d.contraparte, 'a la contraparte') : null;
+  if (contraparteId && contraparteId === clienteId) throw bad('El solicitante y la contraparte deben ser personas distintas');
+  const m = await clio.call(req.s, 'POST', 'matters', { query: { fields: 'id,display_number' }, body: {
+    client: { id: clienteId }, description: txt(d.descripcion), practice_area: { id: C.AREAS[d.area] },
+    status: 'Open', open_date: d.apertura || hoy(), group: { id: C.GRUPO_COMISION },
+    responsible_attorney: { id: profesor.id }, responsible_staff: { id: estudianteId },
     custom_field_values: [
-      { custom_field: { id: C.CAMPOS.materia }, value: C.OPCIONES.materia[materia] },
-      { custom_field: { id: C.CAMPOS.sede }, value: C.OPCIONES.sede[sede] },
+      { custom_field: { id: C.CAMPOS.materia }, value: C.OPCIONES.materia[d.materia] },
+      { custom_field: { id: C.CAMPOS.sede }, value: C.OPCIONES.sede[d.sede] },
     ],
-  };
-  if (req.s.user.rol === 'estudiante') body.responsible_staff = { id: req.s.user.id };
-  const m = await clio.call(req.s, 'POST', 'matters', { query: { fields: 'id,display_number' }, body });
+  } });
+  if (contraparteId) await clio.call(req.s, 'POST', 'relationships', { body: { description: 'Contraparte', matter: { id: m.id }, contact: { id: contraparteId } } });
   res.json({ id: m.id, numero: m.display_number });
 }));
 
-// Avanzar fase con validación inmediata de precondiciones
-api.post('/casos/:id/avanzar', wrap(async (req, res) => {
-  const { raw, caso } = await getMatter(req.s, req.params.id);
-  if (caso.estado !== 'Open') throw bad('El caso ya está cerrado');
-  const sig = caso.faseActual + 1;
-  if (sig >= caso.fases.length) throw bad('El caso ya está en la última fase');
-  if (sig === 4) {
-    const docs = await clio.call(req.s, 'GET', 'documents', { query: { matter_id: raw.id, fields: 'id' } });
-    if (!docs.length) throw bad('Sube el borrador antes de enviarlo a revisión del profesor');
-  }
-  if (sig === 5) throw bad('Solo el profesor aprueba el paso a la última fase (desde su bandeja de revisión)');
-  await moverFase(req.s, raw, sig);
-  res.json({ ok: true, fase: caso.fases[sig] });
+// RF-07: editar expediente
+api.patch('/casos/:id', supervisor, wrap(async (req, res) => {
+  const d = req.body;
+  const { raw } = await getMatter(req.s, req.params.id);
+  const body = {};
+  if (d.descripcion !== undefined) { if (txt(d.descripcion).length < 15) throw bad('La descripción es muy corta'); body.description = txt(d.descripcion); }
+  if (d.apertura) body.open_date = d.apertura;
+  const cf = [];
+  if (d.materia) cf.push(valorCampo(raw.custom_field_values, C.CAMPOS.materia, C.OPCIONES.materia[d.materia]));
+  if (d.sede) cf.push(valorCampo(raw.custom_field_values, C.CAMPOS.sede, C.OPCIONES.sede[d.sede]));
+  if (cf.length) body.custom_field_values = cf;
+  const equipo = await usuarios(req.s);
+  if (d.profesorId) { if (!equipo.find((x) => x.id === Number(d.profesorId) && x.rol === 'profesor')) throw bad('Profesor no válido'); body.responsible_attorney = { id: Number(d.profesorId) }; }
+  if (d.estudianteId) { if (!equipo.find((x) => x.id === Number(d.estudianteId) && x.rol === 'estudiante')) throw bad('Estudiante no válido'); body.responsible_staff = { id: Number(d.estudianteId) }; }
+  await clio.call(req.s, 'PATCH', `matters/${raw.id}`, { body });
+  res.json({ ok: true });
 }));
 
-// RF-01..04 → RF-07: el puente entre Abu y Clio
+// ---------- Flujo guiado por fase (Visión: figura 5 Conciliación, figura 6 Asesoría) ----------
+api.post('/casos/:id/paso', wrap(async (req, res) => {
+  const d = req.body, u = req.s.user;
+  const { raw, caso } = await getMatter(req.s, req.params.id);
+  if (!puedeVer(u, caso)) throw bad('Este expediente no está asignado a ti');
+  if (caso.estado !== 'Open') throw bad('El expediente ya está cerrado');
+  const f = caso.faseActual, conc = caso.proceso === 'conciliacion', id = raw.id;
+  const docs = () => clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id' } });
+  let msg;
+
+  if (d.accion === 'elegibilidad' && f === 0) {
+    // ¿Puede ser atendida? (se revisa la certificación de ingresos)
+    if (d.atendible === true) { await nota(req.s, id, 'Elegibilidad: caso atendible', txt(d.motivo) || 'Se verificó la solicitud, los recaudos y la certificación de ingresos.'); await moverFase(req.s, raw, 1); msg = 'Caso admitido'; }
+    else if (d.atendible === false) {
+      if (!txt(d.motivo)) throw bad('Indica el motivo por el que no puede ser atendido');
+      await nota(req.s, id, conc ? 'Asunto no conciliable' : 'Remisión del caso', txt(d.motivo));
+      await generarDocumento(req.s, id, conc ? 'noConciliable' : 'remision', `${conc ? 'Constancia de Asunto No Conciliable' : 'Constancia de Remisión'} ${caso.numero}`);
+      await cerrar(req.s, raw, conc ? 'Asunto no conciliable' : 'Remitido');
+      msg = conc ? 'Constancia de asunto no conciliable generada y expediente cerrado' : 'Constancia de remisión generada y expediente cerrado';
+    } else throw bad('Indica si el caso puede ser atendido');
+  } else if (d.accion === 'entrevista' && !conc && f === 1) {
+    if (txt(d.resumen).length < 15) throw bad('Resume lo conversado en la entrevista');
+    await nota(req.s, id, 'Entrevista inicial', txt(d.resumen)); await moverFase(req.s, raw, 2); msg = 'Entrevista registrada';
+  } else if (d.accion === 'programacion' && conc && f === 1) {
+    const aud = await clio.call(req.s, 'GET', 'calendar_entries', { query: { matter_id: id, fields: 'id' } });
+    if (!aud.length) throw bad('Primero programa la audiencia en la pestaña Calendario');
+    const ts = await clio.call(req.s, 'GET', 'tasks', { query: { matter_id: id, fields: 'id,name,status' } });
+    if (!ts.some((t) => /notific/i.test(t.name) && t.status === 'complete')) throw bad('Marca como hecha la actividad «Notificar a la contraparte»');
+    await moverFase(req.s, raw, 2); msg = 'Audiencia programada y contraparte notificada';
+  } else if (d.accion === 'audiencia' && conc && f === 2) {
+    if (d.asistieron === false) {
+      await nota(req.s, id, 'Audiencia: no comparecencia', txt(d.resumen) || 'No comparecieron todas las partes.');
+      await generarDocumento(req.s, id, 'noComparecencia', `Constancia de No Comparecencia ${caso.numero}`);
+      await cerrar(req.s, raw, 'No comparecencia'); msg = 'Constancia de no comparecencia generada y expediente cerrado';
+    } else if (d.asistieron === true && d.acuerdo === false) {
+      await nota(req.s, id, 'Audiencia: sin acuerdo', txt(d.resumen) || 'Las partes no llegaron a un acuerdo.');
+      await generarDocumento(req.s, id, 'noAcuerdo', `Constancia de No Acuerdo ${caso.numero}`);
+      await cerrar(req.s, raw, 'No acuerdo'); msg = 'Constancia de no acuerdo generada y expediente cerrado';
+    } else if (d.asistieron === true && d.acuerdo === true) {
+      if (txt(d.resumen).length < 15) throw bad('Escribe los acuerdos alcanzados');
+      await nota(req.s, id, 'Audiencia: acuerdo alcanzado', txt(d.resumen));
+      await generarDocumento(req.s, id, 'acta', `Borrador Acta de Conciliación ${caso.numero}`, 'original');
+      await moverFase(req.s, raw, 3); msg = 'Borrador del acta generado desde la plantilla';
+    } else throw bad('Indica si asistieron todos y si hubo acuerdo');
+  } else if (d.accion === 'investigacion' && !conc && f === 2) {
+    const ns = await clio.call(req.s, 'GET', 'notes', { query: { matter_id: id, type: 'Matter', fields: 'id,subject' } });
+    if (!ns.some((n) => !/entrevista|elegibilidad/i.test(n.subject))) throw bad('Guarda primero el análisis jurídico (Asistente Abu → Guardar análisis en el expediente)');
+    if (d.redacta === undefined) throw bad('Indica si se debe redactar un documento legal');
+    await nota(req.s, id, 'Decisión de redacción', d.redacta ? 'Se redactará el documento legal respectivo.' : 'Se redactará la asesoría para el solicitante.');
+    await moverFase(req.s, raw, 3); msg = 'Análisis jurídico completado';
+  } else if (d.accion === 'enviarRevision' && f === 3) {
+    if (!(await docs()).length) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
+    await moverFase(req.s, raw, 4); msg = 'Enviado a revisión del profesor';
+  } else if (d.accion === 'revision' && f === 4) {
+    if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor revisa y aprueba');
+    if (d.decision === 'aprobar') { await moverFase(req.s, raw, 5); await nota(req.s, id, `Aprobado por ${u.nombre}`, txt(d.comentario) || 'Aprobado sin observaciones.'); msg = 'Aprobado'; }
+    else if (d.decision === 'observar') { if (!txt(d.comentario)) throw bad('Escribe qué debe corregir el estudiante'); await moverFase(req.s, raw, 3); await nota(req.s, id, `Observaciones de ${u.nombre}`, txt(d.comentario)); msg = 'Correcciones enviadas al estudiante'; }
+    else throw bad('Decisión no válida');
+  } else if (d.accion === 'cerrar' && f === 5) {
+    if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor cierra el expediente');
+    if (!C.RESULTADOS_POR_AREA[caso.areaId].includes(d.resultado)) throw bad('Elige un resultado válido para esta área');
+    if (!conc && !['verbal', 'escrita'].includes(d.entrega)) throw bad('Indica si la asesoría se entregó de forma verbal o escrita');
+    await nota(req.s, id, conc ? 'Archivo del expediente' : 'Entrega de la asesoría', conc ? `Acta firmada y archivada. Resultado: ${d.resultado}.` : `Asesoría entregada de forma ${d.entrega}. Resultado: ${d.resultado}.`);
+    await cerrar(req.s, raw, d.resultado); msg = 'Expediente cerrado';
+  } else throw bad('Esta acción no corresponde a la fase actual del expediente');
+  res.json({ ok: true, mensaje: msg });
+}));
+
+// Generar manualmente un documento desde plantilla
+api.post('/casos/:id/generar', supervisor, wrap(async (req, res) => {
+  const { caso } = await getMatter(req.s, req.params.id);
+  if (!C.PLANTILLAS[req.body.plantilla]) throw bad('Plantilla no válida');
+  await generarDocumento(req.s, caso.id, req.body.plantilla, `${C.PLANTILLAS[req.body.plantilla].replace('.docx', '')} ${caso.numero}`, req.body.plantilla === 'acta' ? 'original' : 'pdf');
+  res.json({ ok: true });
+}));
+
+// Abu → Clio: guardar análisis como nota
 api.post('/casos/:id/notas', wrap(async (req, res) => {
   const { titulo, texto } = req.body;
-  if (!texto?.trim()) throw bad('Pega el análisis de Abu antes de guardar');
-  const n = await nota(req.s, req.params.id, (titulo?.trim() || 'Análisis con Abu').slice(0, 120), texto.trim());
-  res.json(n);
+  if (!txt(texto)) throw bad('Pega el análisis de Abu antes de guardar');
+  res.json(await nota(req.s, req.params.id, (txt(titulo) || 'Análisis con Abu').slice(0, 120), txt(texto)));
 }));
 
 // RF-09: documentos con versionado
 api.post('/casos/:id/documentos', upload.single('archivo'), wrap(async (req, res) => {
   if (!req.file) throw bad('Elige un archivo');
   const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
-  const d = await clio.uploadDocument(req.s, { matterId: req.params.id, documentId: req.body.documentoId || null, name, buffer: req.file.buffer, contentType: req.file.mimetype });
-  res.json(d);
+  res.json(await clio.uploadDocument(req.s, { matterId: req.params.id, documentId: req.body.documentoId || null, name, buffer: req.file.buffer, contentType: req.file.mimetype }));
+}));
+api.get('/documentos/:id/versiones', wrap(async (req, res) => {
+  res.json(await clio.call(req.s, 'GET', `documents/${req.params.id}/versions`, { query: { fields: 'id,version_number,created_at,creator{name},size' } }));
 }));
 api.get('/documentos/:id/descargar', wrap(async (req, res) => {
   const url = await clio.downloadUrl(req.s, req.params.id);
@@ -210,86 +414,68 @@ api.get('/documentos/:id/descargar', wrap(async (req, res) => {
   res.redirect(url);
 }));
 
-// RF-08 / RF-10: actividades y plazos
-api.post('/casos/:id/actividades', wrap(async (req, res) => {
-  const { nombre, fecha } = req.body;
-  if (!nombre?.trim()) throw bad('Escribe la actividad');
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha || '') || fecha < hoy()) throw bad('El plazo debe ser hoy o una fecha futura');
-  const t = await clio.call(req.s, 'POST', 'tasks', { body: { name: nombre.trim(), due_at: fecha, matter: { id: Number(req.params.id) }, assignee: { id: req.s.user.id, type: 'User' } } });
-  res.json(t);
+// RF-08 / RF-10: actividades
+const TASK_FIELDS = 'id,name,description,priority,due_at,status,completed_at,assignee{id,name},matter{id,display_number}';
+api.get('/tareas', wrap(async (req, res) => {
+  let ts = await clio.call(req.s, 'GET', 'tasks', { query: { fields: TASK_FIELDS, limit: 200 } });
+  if (req.s.user.rol === 'estudiante') ts = ts.filter((t) => t.assignee?.id === req.s.user.id);
+  res.json(ts);
 }));
-api.post('/actividades/:id/completar', wrap(async (req, res) => {
-  res.json(await clio.call(req.s, 'PATCH', `tasks/${req.params.id}`, { body: { status: 'complete' } }));
+api.post('/casos/:id/actividades', wrap(async (req, res) => {
+  const d = req.body;
+  if (!txt(d.nombre)) throw bad('Escribe el título de la actividad');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(d.fecha || '') || d.fecha < hoy()) throw bad('La fecha límite debe ser hoy o una fecha futura');
+  if (!['high', 'normal', 'low'].includes(d.prioridad || 'normal')) throw bad('Prioridad no válida');
+  const asignado = Number(d.asignadoId) || req.s.user.id;
+  if (!(await usuarios(req.s)).some((x) => x.id === asignado)) throw bad('Persona asignada no válida');
+  res.json(await clio.call(req.s, 'POST', 'tasks', { body: { name: txt(d.nombre), description: txt(d.descripcion), priority: d.prioridad || 'normal', due_at: d.fecha, matter: { id: Number(req.params.id) }, assignee: { id: asignado, type: 'User' } } }));
+}));
+api.post('/actividades/:id/estado', wrap(async (req, res) => {
+  res.json(await clio.call(req.s, 'PATCH', `tasks/${req.params.id}`, { body: { status: req.body.completa ? 'complete' : 'pending' } }));
 }));
 
-// ---------- Acciones del profesor ----------
-api.get('/estudiantes', soloProfesor, wrap(async (req, res) => {
-  const us = await clio.call(req.s, 'GET', 'users', { query: { fields: 'id,name,subscription_type,enabled' } });
-  res.json(us.filter((u) => u.subscription_type === 'NonAttorney').map((u) => ({ id: u.id, nombre: u.name })));
+// RF-08: audiencias y citas
+api.get('/agenda', wrap(async (req, res) => {
+  const es = await clio.call(req.s, 'GET', 'calendar_entries', { query: { fields: 'id,summary,description,start_at,end_at,location,matter{id,display_number}', limit: 200, from: new Date(Date.now() - 86400000 * 30).toISOString() } });
+  let lista = es.sort((a, b) => a.start_at.localeCompare(b.start_at));
+  if (req.s.user.rol === 'estudiante') { const mios = new Set((await clio.call(req.s, 'GET', 'matters', { query: { fields: 'id,responsible_staff{id}', limit: 200 } })).filter((m) => m.responsible_staff?.id === req.s.user.id).map((m) => m.id)); lista = lista.filter((e) => mios.has(e.matter?.id)); }
+  res.json(lista);
 }));
-// RF-06
-api.post('/casos/:id/asignar', soloProfesor, wrap(async (req, res) => {
-  if (!req.body.estudianteId) throw bad('Elige un estudiante');
-  await clio.call(req.s, 'PATCH', `matters/${req.params.id}`, { body: { responsible_staff: { id: Number(req.body.estudianteId) } } });
-  res.json({ ok: true });
-}));
-// RF-08: audiencias en el calendario de la clínica
-api.post('/casos/:id/audiencias', soloProfesor, wrap(async (req, res) => {
-  const { titulo, inicio, lugar } = req.body;
-  if (!inicio || new Date(inicio) < new Date()) throw bad('La audiencia debe ser en una fecha futura');
+api.post('/casos/:id/audiencias', wrap(async (req, res) => {
+  const { titulo, inicio, duracion, lugar, descripcion } = req.body;
+  if (!inicio || new Date(inicio + '-04:00') < new Date()) throw bad('La fecha debe ser futura');
   const { caso } = await getMatter(req.s, req.params.id);
-  const start = new Date(inicio + '-04:00'), end = new Date(start.getTime() + 3600000);
-  const e = await clio.call(req.s, 'POST', 'calendar_entries', { body: {
-    summary: `${titulo?.trim() || 'Audiencia'} · ${caso.numero}`, start_at: start.toISOString(), end_at: end.toISOString(),
-    location: lugar?.trim() || '', calendar_owner: { id: C.CALENDARIO_CLINICA }, matter: { id: Number(req.params.id) },
-  } });
-  res.json(e);
+  const start = new Date(inicio + '-04:00'), end = new Date(start.getTime() + (Number(duracion) || 60) * 60000);
+  res.json(await clio.call(req.s, 'POST', 'calendar_entries', { body: {
+    summary: `${txt(titulo) || 'Audiencia'} · ${caso.numero}`, description: txt(descripcion), start_at: start.toISOString(), end_at: end.toISOString(),
+    location: txt(lugar), calendar_owner: { id: C.CALENDARIO_CLINICA }, matter: { id: Number(req.params.id) },
+  } }));
 }));
-// RF-09: revisión (aprobar u observar)
-api.post('/casos/:id/revision', soloProfesor, wrap(async (req, res) => {
-  const { decision, comentario } = req.body;
-  const { raw, caso } = await getMatter(req.s, req.params.id);
-  if (caso.faseActual !== 4) throw bad('El caso no está esperando revisión');
-  if (decision === 'observar' && !comentario?.trim()) throw bad('Escribe qué debe corregir el estudiante');
-  if (decision === 'aprobar') {
-    await moverFase(req.s, raw, 5);
-    await nota(req.s, raw.id, `Borrador aprobado por ${req.s.user.nombre}`, comentario?.trim() || 'Aprobado sin observaciones.');
-  } else if (decision === 'observar') {
-    await moverFase(req.s, raw, 3);
-    await nota(req.s, raw.id, `Observaciones de ${req.s.user.nombre}`, comentario.trim());
-  } else throw bad('Decisión no válida');
-  res.json({ ok: true });
-}));
-// RF-11: cierre con resultado (no se cierra sin resultado)
-api.post('/casos/:id/cerrar', soloProfesor, wrap(async (req, res) => {
-  const { resultado } = req.body;
-  const { raw, caso } = await getMatter(req.s, req.params.id);
-  if (caso.estado !== 'Open') throw bad('El caso ya está cerrado');
-  if (caso.faseActual !== caso.fases.length - 1) throw bad('Primero aprueba el borrador: el caso debe estar en la última fase');
-  if (!C.RESULTADOS_POR_AREA[caso.areaId].includes(resultado)) throw bad('Elige un resultado válido para esta área');
-  const actual = raw.custom_field_values.find((v) => v.custom_field?.id === C.CAMPOS.resultado);
-  const cfv = actual?.id ? { id: actual.id, value: C.OPCIONES.resultado[resultado] } : { custom_field: { id: C.CAMPOS.resultado }, value: C.OPCIONES.resultado[resultado] };
-  await clio.call(req.s, 'PATCH', `matters/${raw.id}`, { body: { status: 'Closed', close_date: hoy(), custom_field_values: [cfv] } });
-  res.json({ ok: true });
-}));
-// RF-12: indicadores
-api.get('/indicadores', soloProfesor, wrap(async (req, res) => {
-  const ms = await clio.call(req.s, 'GET', 'matters', { query: { fields: MATTER_FIELDS, limit: 200 } });
-  const casos = await Promise.all(ms.map((m) => shapeMatter(req.s, m)));
-  const dias = (c) => Math.round((new Date(c.cierre) - new Date(c.apertura)) / 86400000);
-  const agrupar = (lista, key) => Object.values(lista.reduce((acc, c) => {
-    const k = key(c) || 'Sin asignar'; (acc[k] ||= { nombre: k, casos: 0, dias: 0 }); acc[k].casos++; acc[k].dias += dias(c); return acc;
-  }, {})).map((g) => ({ ...g, promedio: +(g.dias / g.casos).toFixed(1) }));
-  const cerrados = casos.filter((c) => c.estado === 'Closed' && c.cierre);
+
+// RF-12: tiempo promedio de atención por período, área y profesor
+async function datosIndicadores(s, desde, hasta) {
+  const ms = await clio.call(s, 'GET', 'matters', { query: { fields: MATTER_FIELDS, limit: 200 } });
+  const casos = await Promise.all(ms.map((m) => shapeMatter(s, m)));
+  const dias = (c) => Math.max(0, Math.round((new Date(c.cierre) - new Date(c.apertura)) / 86400000));
+  const cerrados = casos.filter((c) => c.estado === 'Closed' && c.cierre && (!desde || c.cierre >= desde) && (!hasta || c.cierre <= hasta)).map((c) => ({ ...c, dias: dias(c) }));
+  const agrupar = (key) => Object.values(cerrados.reduce((acc, c) => { const k = key(c) || 'Sin asignar'; (acc[k] ||= { nombre: k, casos: 0, dias: 0 }); acc[k].casos++; acc[k].dias += c.dias; return acc; }, {})).map((g) => ({ ...g, promedio: +(g.dias / g.casos).toFixed(1) }));
   const abiertos = casos.filter((c) => c.estado === 'Open');
-  res.json({
-    abiertos: abiertos.length, cerrados: cerrados.length,
-    promedioGeneral: cerrados.length ? +(cerrados.reduce((a, c) => a + dias(c), 0) / cerrados.length).toFixed(1) : null,
-    porArea: agrupar(cerrados, (c) => c.area),
-    porProfesor: agrupar(cerrados, (c) => c.profesor?.name),
-    porResultado: Object.entries(cerrados.reduce((a, c) => ((a[c.resultado || 'Sin resultado'] = (a[c.resultado || 'Sin resultado'] || 0) + 1), a), {})).map(([nombre, casos]) => ({ nombre, casos })),
-    enRevision: abiertos.filter((c) => c.faseActual === 4).length,
-  });
+  return {
+    desde, hasta, abiertos: abiertos.length, cerrados: cerrados.length, enRevision: abiertos.filter((c) => c.faseActual === 4).length,
+    promedioGeneral: cerrados.length ? +(cerrados.reduce((a, c) => a + c.dias, 0) / cerrados.length).toFixed(1) : null,
+    porArea: agrupar((c) => c.area), porProfesor: agrupar((c) => c.profesor?.name),
+    porResultado: Object.entries(cerrados.reduce((a, c) => ((a[c.resultado || 'Sin resultado'] = (a[c.resultado || 'Sin resultado'] || 0) + 1), a), {})).map(([nombre, n]) => ({ nombre, casos: n })),
+    lista: cerrados.map((c) => ({ id: c.id, numero: c.numero, solicitante: c.solicitante?.name, area: c.area, profesor: c.profesor?.name, apertura: c.apertura, cierre: c.cierre, dias: c.dias, resultado: c.resultado })),
+  };
+}
+api.get('/indicadores', supervisor, wrap(async (req, res) => res.json(await datosIndicadores(req.s, req.query.desde, req.query.hasta))));
+api.get('/indicadores.csv', supervisor, wrap(async (req, res) => {
+  const k = await datosIndicadores(req.s, req.query.desde, req.query.hasta);
+  const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+  const filas = [['Expediente', 'Solicitante', 'Área', 'Profesor asesor', 'Apertura', 'Cierre', 'Días de atención', 'Resultado'], ...k.lista.map((c) => [c.numero, c.solicitante, c.area, c.profesor, c.apertura, c.cierre, c.dias, c.resultado])];
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="indicadores-legallink-${hoy()}.csv"`);
+  res.send('﻿' + filas.map((f) => f.map(q).join(';')).join('\r\n'));
 }));
 
 app.use('/api', api);

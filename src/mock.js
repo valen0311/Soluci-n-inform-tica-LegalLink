@@ -1,78 +1,138 @@
-// Modo de desarrollo (CLIO_MOCK=1): imita las respuestas de Clio con datos
-// de ejemplo en memoria, para poder diseñar las pantallas sin credenciales.
+// Modo de desarrollo (npm run dev): imita las respuestas de Clio con datos de
+// ejemplo en memoria, para diseñar y probar las pantallas sin credenciales.
 // En la demo real se usa Clio, no este archivo.
 const C = require('./config');
 
 const U = {
-  valentina: { id: 359826998, name: 'Valentina Izquierdo', subscription_type: 'Attorney', roles: ['admin'] },
-  diego: { id: 359827703, name: 'Diego Prieto', subscription_type: 'NonAttorney', roles: [] },
-  adriangel: { id: 359827718, name: 'Adriangel Chaparro', subscription_type: 'Attorney', roles: [] },
+  valentina: { id: 359826998, name: 'Valentina Izquierdo', subscription_type: 'Attorney', roles: ['admin'], enabled: true },
+  diego: { id: 359827703, name: 'Diego Prieto', subscription_type: 'NonAttorney', roles: [], enabled: true },
+  adriangel: { id: 359827718, name: 'Adriangel Chaparro', subscription_type: 'Attorney', roles: [], enabled: true },
 };
+const GRUPOS = { [U.adriangel.id]: ['Profesores'], [U.diego.id]: ['Estudiantes'], [U.valentina.id]: [] };
 const STAGES = {
   [C.AREAS.asesoria]: ['1. Recepción y elegibilidad', '2. Entrevista inicial', '3. Investigación y análisis', '4. Redacción', '5. Revisión del profesor', '6. Entrega y cierre'].map((n, i) => ({ id: 2521463 + i * 15, name: n, order: i })),
   [C.AREAS.conciliacion]: ['1. Recepción y verificación', '2. Programación y notificación', '3. Audiencia de conciliación', '4. Redacción del acta', '5. Revisión del profesor', '6. Archivo y cierre'].map((n, i) => ({ id: 2521568 + i * 15, name: n, order: i })),
 };
 const area = (id) => ({ id, name: id === C.AREAS.asesoria ? 'Asesoría' : 'Conciliación' });
-const cfv = (materia, sede, resultado = null) => [
-  { id: 'p1', value: materia, field_name: 'Materia', custom_field: { id: C.CAMPOS.materia } },
-  { id: 'p2', value: sede, field_name: 'Sede', custom_field: { id: C.CAMPOS.sede } },
-  { id: 'p3', value: resultado, field_name: 'Resultado del caso', custom_field: { id: C.CAMPOS.resultado } },
-];
 let seq = 5000;
+const cf = (campo, value) => ({ id: `cf-${++seq}`, value, custom_field: { id: campo } });
+const persona = (id, first, last, ced, ing, tel, mail) => ({ id, name: `${first} ${last}`, first_name: first, last_name: last, type: 'Person', date_of_birth: null, created_at: '2026-12-01T10:00:00-04:00',
+  email_addresses: mail ? [{ name: 'Home', address: mail }] : [], phone_numbers: tel ? [{ name: 'Mobile', number: tel }] : [], addresses: [{ name: 'Home', street: 'La Vega', city: 'Caracas', province: 'Distrito Capital', country: 'Venezuela' }],
+  custom_field_values: [cf(C.CAMPOS.cedula, ced), ...(ing ? [cf(C.CAMPOS.ingresos, ing)] : [])] });
 const db = {
-  matters: [
-    { id: 1827740288, display_number: 'CJ-2026-00001', status: 'Open', open_date: '2026-12-07', close_date: null, description: 'Conciliación por arrendamiento: devolución del depósito de garantía y reparaciones de la vivienda (Rojas / Méndez)', client: { id: 1, name: 'María Rojas' }, practice_area: area(C.AREAS.conciliacion), matter_stage: STAGES[C.AREAS.conciliacion][1], responsible_attorney: U.adriangel, responsible_staff: U.diego, custom_field_values: cfv(12023738, 12023783) },
-    { id: 1827740303, display_number: 'CJ-2026-00002', status: 'Open', open_date: '2026-12-03', close_date: null, description: 'Asesoría en obligación de manutención de dos hijos menores', client: { id: 2, name: 'Ana Gutiérrez' }, practice_area: area(C.AREAS.asesoria), matter_stage: STAGES[C.AREAS.asesoria][4], responsible_attorney: U.adriangel, responsible_staff: U.diego, custom_field_values: cfv(12023708, 12023783) },
-    { id: 1827740318, display_number: 'CJ-2026-00003', status: 'Closed', open_date: '2026-11-18', close_date: '2026-12-04', description: 'Asesoría sobre título de propiedad de vivienda heredada', client: { id: 3, name: 'Luis Herrera' }, practice_area: area(C.AREAS.asesoria), matter_stage: STAGES[C.AREAS.asesoria][5], responsible_attorney: U.adriangel, responsible_staff: U.diego, custom_field_values: cfv(12023693, 12023783, 12023588) },
+  contacts: [
+    persona(2467886633, 'María', 'Rojas', 'V-18456321', 12023558, '+58 412 555 0101', 'maria.rojas.demo@example.com'),
+    persona(2467886648, 'Pedro', 'Méndez', 'V-9874112', null, '+58 414 555 0202'),
+    persona(2467886663, 'Ana', 'Gutiérrez', 'V-15222333', 12023543, '+58 416 555 0303'),
+    persona(2467886678, 'Luis', 'Herrera', 'V-11444555', 12023543, '+58 424 555 0404'),
   ],
-  tasks: [
-    { id: 1, matter: { id: 1827740303 }, name: 'Entrevista inicial con la solicitante', due_at: '2026-12-04', status: 'complete', assignee: U.diego },
-    { id: 2, matter: { id: 1827740303 }, name: 'Investigar normativa sobre obligación de manutención', due_at: '2026-12-15', status: 'pending', assignee: U.diego },
-    { id: 3, matter: { id: 1827740288 }, name: 'Notificar a la contraparte', due_at: '2026-12-11', status: 'pending', assignee: U.diego },
-  ],
-  notes: [{ id: 1, matter: { id: 1827740303 }, subject: 'Análisis con Abu · LOPNNA', detail: 'La obligación de manutención corresponde a ambos progenitores (LOPNNA, arts. 365 y ss.).', created_at: '2026-12-10T15:00:00-04:00', author: U.diego }],
-  documents: [{ id: 22214798858, matter: { id: 1827740288 }, name: 'Borrador Acta de Conciliación CJ-2026-00001.docx', updated_at: '2026-12-12T21:32:39-04:00', latest_document_version: { version_number: 1 } },
-    { id: 22214798999, matter: { id: 1827740303 }, name: 'Borrador asesoría manutención.docx', updated_at: '2026-12-11T10:00:00-04:00', latest_document_version: { version_number: 2 } }],
-  calendar_entries: [{ id: 1, matter: { id: 1827740288 }, summary: 'Audiencia de conciliación · CJ-2026-00001', start_at: '2026-12-18T10:00:00-04:00', end_at: '2026-12-18T11:00:00-04:00', location: 'Sala de conciliación · Sede Caracas' }],
+  matters: [],
+  relationships: [{ id: 761381603, description: 'Contraparte', matter: { id: 1827740288 }, contact: { id: 2467886648, name: 'Pedro Méndez' } }],
+  tasks: [], notes: [], documents: [], versions: {}, calendar_entries: [],
+  templates: Object.values(C.PLANTILLAS).map((f, i) => ({ id: 9716078 + i, filename: f })),
 };
-const byMatter = (list, q) => list.filter((x) => String(x.matter.id) === String(q.matter_id));
+const mat = (id, num, st, open, close, desc, client, a, stage, res, materia) => ({ id, display_number: num, status: st, open_date: open, close_date: close, description: desc, client: { id: client.id, name: client.name }, practice_area: area(a), matter_stage: STAGES[a][stage], responsible_attorney: { id: U.adriangel.id, name: U.adriangel.name }, responsible_staff: { id: U.diego.id, name: U.diego.name },
+  custom_field_values: [cf(C.CAMPOS.materia, materia), cf(C.CAMPOS.sede, 12023783), ...(res ? [cf(C.CAMPOS.resultado, res)] : [])] });
+db.matters.push(
+  mat(1827740288, 'CJ-2026-00001', 'Open', '2026-12-07', null, 'Conciliación por arrendamiento: devolución del depósito de garantía y reparaciones de la vivienda (Rojas / Méndez)', db.contacts[0], C.AREAS.conciliacion, 1, null, 12023738),
+  mat(1827740303, 'CJ-2026-00002', 'Open', '2026-12-03', null, 'Asesoría en fijación de obligación de manutención de dos hijos menores', db.contacts[2], C.AREAS.asesoria, 2, null, 12023708),
+  mat(1827740318, 'CJ-2026-00003', 'Closed', '2026-11-18', '2026-12-04', 'Asesoría sobre título de propiedad de vivienda heredada', db.contacts[3], C.AREAS.asesoria, 5, 12023588, 12023693),
+);
+const T = (id, m, name, due, st, desc = '') => ({ id, matter: { id: m.id, display_number: m.display_number }, name, description: desc, priority: 'normal', due_at: due, status: st, completed_at: st === 'complete' ? due + 'T12:00:00-04:00' : null, assignee: { id: U.diego.id, name: U.diego.name } });
+db.tasks.push(T(1, db.matters[0], 'Verificar solicitud y recaudos de la solicitante', '2026-12-08', 'complete'), T(2, db.matters[0], 'Notificar a la contraparte', '2026-12-11', 'pending'),
+  T(3, db.matters[1], 'Entrevista inicial con la solicitante', '2026-12-04', 'complete'), T(4, db.matters[1], 'Investigar normativa sobre obligación de manutención', '2026-12-20', 'pending'));
+db.notes.push({ id: 1, matter: { id: 1827740303 }, subject: 'Entrevista inicial', detail: 'La solicitante tiene dos hijos de 6 y 9 años; el padre no aporta manutención desde marzo.', created_at: '2026-12-04T15:00:00-04:00', author: { name: U.diego.name } });
+db.documents.push({ id: 22214798858, matter: { id: 1827740288 }, name: 'Recaudos y cédula - María Rojas.pdf', created_at: '2026-12-07T10:00:00-04:00', updated_at: '2026-12-07T10:00:00-04:00', latest_document_version: { version_number: 1 } });
+db.versions[22214798858] = [{ id: 1, version_number: 1, created_at: '2026-12-07T10:00:00-04:00', creator: { name: U.diego.name }, size: 182000 }];
+db.calendar_entries.push({ id: 1, matter: { id: 1827740288, display_number: 'CJ-2026-00001' }, summary: 'Audiencia de conciliación · CJ-2026-00001', description: '', start_at: '2026-12-18T10:00:00-04:00', end_at: '2026-12-18T11:00:00-04:00', location: 'Sala de conciliación · Sede Caracas' });
+
+const byMatter = (list, q) => (q.matter_id ? list.filter((x) => String(x.matter.id) === String(q.matter_id)) : list);
+const stageById = (id) => Object.values(STAGES).flat().find((s) => s.id === id);
+function applyCf(target, list = []) {
+  for (const v of list) {
+    const f = target.custom_field_values.find((x) => x.id === v.id || (v.custom_field && x.custom_field.id === v.custom_field.id));
+    if (f) f.value = v.value; else target.custom_field_values.push(cf(v.custom_field.id, v.value));
+  }
+}
+function contactFrom(body, prev = {}) {
+  const c = { ...prev, type: 'Person', first_name: body.first_name, last_name: body.last_name, name: `${body.first_name} ${body.last_name}`, date_of_birth: body.date_of_birth,
+    email_addresses: body.email_addresses || prev.email_addresses || [], phone_numbers: body.phone_numbers || prev.phone_numbers || [], addresses: body.addresses || prev.addresses || [],
+    custom_field_values: prev.custom_field_values || [] };
+  applyCf(c, body.custom_field_values);
+  return c;
+}
 
 async function call(sess, method, path, { query = {}, body } = {}) {
   const me = sess.mockUser || U.diego;
   const [res, id, sub] = path.split('/');
   if (path === 'users/who_am_i') return me;
   if (res === 'users') return Object.values(U);
-  if (res === 'groups') return me.id === U.adriangel.id ? [{ name: 'Profesores' }] : me.id === U.diego.id ? [{ name: 'Estudiantes' }] : [];
+  if (res === 'groups') return (GRUPOS[query.user_id] || []).map((name) => ({ name }));
   if (res === 'matter_stages') return STAGES[query.practice_area_id];
-  if (res === 'contacts' && method === 'POST') return { id: ++seq, name: `${body.first_name} ${body.last_name}` };
+  if (res === 'document_templates') { if (method === 'POST') { const t = { id: ++seq, filename: body.filename }; db.templates.push(t); return t; } return db.templates; }
+  if (res === 'document_automations') {
+    if (method === 'GET') return { id, state: 'completed' };
+    const m = db.matters.find((x) => x.id === body.matter.id);
+    const d = { id: ++seq, matter: { id: m.id }, name: body.filename + (body.formats[0] === 'original' ? '.docx' : '.pdf'), created_at: new Date().toISOString(), updated_at: new Date().toISOString(), latest_document_version: { version_number: 1 } };
+    db.documents.push(d); db.versions[d.id] = [{ id: ++seq, version_number: 1, created_at: d.created_at, creator: { name: me.name }, size: 20000 }];
+    return { id: ++seq, state: 'completed' };
+  }
+  if (res === 'contacts') {
+    if (method === 'POST') { const c = contactFrom(body, { id: ++seq, created_at: new Date().toISOString() }); db.contacts.push(c); return c; }
+    if (id && method === 'PATCH') { const i = db.contacts.findIndex((x) => String(x.id) === id); db.contacts[i] = contactFrom(body, db.contacts[i]); return db.contacts[i]; }
+    if (id) return db.contacts.find((x) => String(x.id) === id);
+    return [...db.contacts].sort((a, b) => a.name.localeCompare(b.name));
+  }
+  if (res === 'relationships') {
+    if (method === 'POST') { const c = db.contacts.find((x) => x.id === body.contact.id); const r = { id: ++seq, description: body.description, matter: body.matter, contact: { id: c.id, name: c.name } }; db.relationships.push(r); return r; }
+    return byMatter(db.relationships, query);
+  }
   if (res === 'matters') {
     if (method === 'POST') {
-      const m = { id: ++seq, display_number: `CJ-2026-${String(db.matters.length + 1).padStart(5, '0')}`, status: 'Open', open_date: body.open_date, close_date: null, description: body.description, client: { id: body.client.id, name: 'Nuevo solicitante' }, practice_area: area(body.practice_area.id), matter_stage: STAGES[body.practice_area.id][0], responsible_attorney: U.adriangel, responsible_staff: me, custom_field_values: cfv(body.custom_field_values[0].value, body.custom_field_values[1].value) };
-      db.matters.push(m); return m;
+      const c = db.contacts.find((x) => x.id === body.client.id);
+      const m = { id: ++seq, display_number: `CJ-2026-${String(db.matters.length + 1).padStart(5, '0')}`, status: 'Open', open_date: body.open_date, close_date: null, description: body.description, client: { id: c.id, name: c.name }, practice_area: area(body.practice_area.id), matter_stage: STAGES[body.practice_area.id][0],
+        responsible_attorney: { id: body.responsible_attorney.id, name: Object.values(U).find((u) => u.id === body.responsible_attorney.id).name },
+        responsible_staff: { id: body.responsible_staff.id, name: Object.values(U).find((u) => u.id === body.responsible_staff.id).name }, custom_field_values: [] };
+      applyCf(m, body.custom_field_values); db.matters.unshift(m); return m;
     }
     if (id) {
       const m = db.matters.find((x) => String(x.id) === id);
       if (method === 'PATCH') {
-        if (body.matter_stage) m.matter_stage = Object.values(STAGES).flat().find((s) => s.id === body.matter_stage.id);
+        if (body.matter_stage) m.matter_stage = stageById(body.matter_stage.id);
         if (body.status) { m.status = body.status; m.close_date = body.close_date; }
-        if (body.responsible_staff) m.responsible_staff = Object.values(U).find((u) => u.id === body.responsible_staff.id);
-        for (const v of body.custom_field_values || []) { const f = m.custom_field_values.find((x) => x.custom_field.id === v.custom_field?.id || x.id === v.id); if (f) f.value = v.value; }
+        if (body.description) m.description = body.description;
+        if (body.open_date) m.open_date = body.open_date;
+        for (const k of ['responsible_attorney', 'responsible_staff']) if (body[k]) m[k] = { id: body[k].id, name: Object.values(U).find((u) => u.id === body[k].id).name };
+        applyCf(m, body.custom_field_values);
       }
       return m;
     }
-    return db.matters.filter((m) => !query.status || query.status === m.status.toLowerCase());
+    return db.matters.filter((m) => !query.client_id || String(m.client.id) === String(query.client_id));
   }
+  if (res === 'documents' && sub === 'versions') return [...(db.versions[id] || [])].reverse();
   for (const k of ['tasks', 'notes', 'documents', 'calendar_entries']) {
     if (res !== k) continue;
     if (method === 'GET') return byMatter(db[k], query);
-    if (method === 'POST') { const x = { id: ++seq, created_at: new Date().toISOString(), author: me, status: 'pending', ...body }; if (body.calendar_entry_event_associations) x.matter = { id: body.matter.id }; db[k].push(x); return x; }
-    if (method === 'PATCH') { const x = db[k].find((t) => String(t.id) === id); Object.assign(x, body); return x; }
+    if (method === 'POST') {
+      const m = db.matters.find((x) => x.id === body.matter.id);
+      const x = { id: ++seq, created_at: new Date().toISOString(), author: { name: me.name }, status: 'pending', ...body, matter: { id: m.id, display_number: m.display_number } };
+      if (k === 'tasks') x.assignee = { id: body.assignee.id, name: Object.values(U).find((u) => u.id === body.assignee.id).name };
+      db[k].push(x); return x;
+    }
+    if (method === 'PATCH') { const x = db[k].find((t) => String(t.id) === id); Object.assign(x, body); if (k === 'tasks') x.completed_at = body.status === 'complete' ? new Date().toISOString() : null; return x; }
   }
   return null;
 }
 async function uploadDocument(sess, { matterId, documentId, name }) {
-  if (documentId) { const d = db.documents.find((x) => String(x.id) === String(documentId)); d.latest_document_version.version_number++; d.updated_at = new Date().toISOString(); return d; }
-  const d = { id: ++seq, matter: { id: Number(matterId) }, name, updated_at: new Date().toISOString(), latest_document_version: { version_number: 1 } };
-  db.documents.push(d); return d;
+  const me = sess.mockUser || U.diego, now = new Date().toISOString();
+  if (documentId) {
+    const d = db.documents.find((x) => String(x.id) === String(documentId));
+    d.latest_document_version.version_number++; d.updated_at = now;
+    db.versions[d.id].push({ id: ++seq, version_number: d.latest_document_version.version_number, created_at: now, creator: { name: me.name }, size: 30000 });
+    return d;
+  }
+  const d = { id: ++seq, matter: { id: Number(matterId) }, name, created_at: now, updated_at: now, latest_document_version: { version_number: 1 } };
+  db.documents.push(d); db.versions[d.id] = [{ id: ++seq, version_number: 1, created_at: now, creator: { name: me.name }, size: 30000 }];
+  return d;
 }
 module.exports = { call, uploadDocument, downloadUrl: async () => null, users: U };
