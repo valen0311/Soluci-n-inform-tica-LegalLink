@@ -141,6 +141,9 @@ table.inner{background:#FAFAFA;border-radius:6px}table.inner th,table.inner td{p
 .puente{border:1px solid var(--borde);border-radius:8px;padding:12px;margin-top:12px;display:flex;flex-direction:column}.puente .meta{margin-top:4px}
 a.kpi{text-decoration:none;color:inherit}a.kpi:hover{border-color:var(--enlace)}.kpi b.venc{color:var(--rojo)}
 td.wrap{white-space:normal}
+.ced{display:flex;gap:6px}.ced select{width:64px;flex:0 0 64px}
+.hint{color:var(--rojo);font-size:12.5px;margin-top:4px}.hint:empty{display:none}
+input[aria-invalid=true]{border-color:var(--rojo)}
 .timeline{list-style:none;margin:0;padding:0 0 0 6px;border-left:2px solid var(--borde)}.timeline li{display:flex;gap:12px;padding:8px 0 8px 14px;position:relative}.timeline li .ms{color:var(--azul);background:#fff;margin-left:-27px;padding:2px}
 .card.row{justify-content:flex-start}.card.row>div{flex:0 0 200px}
 .card>h2 .actions{display:flex;gap:8px}.card>h2 select{width:auto;font-size:13px;padding:6px 8px;font-weight:400}

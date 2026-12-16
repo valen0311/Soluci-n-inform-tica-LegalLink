@@ -96,6 +96,17 @@ async function render() {
   location.hash = '#/';
 }
 window.addEventListener('hashchange', render);
+// Validación inmediata al salir de un campo con formato (cédula, correo, teléfono)
+document.addEventListener('focusout', (ev) => {
+  const el = ev.target; if (!el.id) return;
+  let msg = '';
+  if (/cednum$/.test(el.id) && el.value && !/^\d{6,9}$/.test(el.value.replace(/\D/g, ''))) msg = 'La cédula debe tener entre 6 y 9 dígitos';
+  if (/correo$/.test(el.id) && el.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(el.value)) msg = 'Revisa el correo electrónico';
+  if (/telefono$/.test(el.id) && el.value && !/^[+\d\s()-]{7,20}$/.test(el.value)) msg = 'Revisa el número de teléfono';
+  el.setAttribute('aria-invalid', msg ? 'true' : 'false');
+  let h = el.closest('div')?.querySelector('.hint'); if (!h && msg) { h = document.createElement('div'); h.className = 'hint'; el.closest('div').appendChild(h); }
+  if (h) h.textContent = msg;
+});
 // Al volver a la ventana se recargan los datos (otro usuario pudo avanzar el expediente),
 // salvo que haya texto escrito sin guardar
 let ultimaVista = Date.now();
@@ -178,20 +189,24 @@ async function expedientes() {
 }
 
 // ---------- Formulario de contacto (persona) ----------
+const ESTADOS = ['Amazonas', 'Anzoátegui', 'Apure', 'Aragua', 'Barinas', 'Bolívar', 'Carabobo', 'Cojedes', 'Delta Amacuro', 'Distrito Capital', 'Falcón', 'Guárico', 'La Guaira', 'Lara', 'Mérida', 'Miranda', 'Monagas', 'Nueva Esparta', 'Portuguesa', 'Sucre', 'Táchira', 'Trujillo', 'Yaracuy', 'Zulia'];
+// Formulario de persona: la mayoría de datos se eligen o tienen formato fijo (cédula numérica, teléfono, correo, fecha);
+// texto libre solo para nombres y dirección
 function camposContacto(p, c = {}, conIngresos = true) {
+  const [nac, num] = /^([VE])-?(\d*)$/i.test(c.cedula || '') ? [(c.cedula || 'V')[0].toUpperCase(), (c.cedula || '').replace(/^[VE]-?/i, '')] : ['V', ''];
   return `<div class="grid2">
     <div><label for="${p}nombres">Nombres *</label><input id="${p}nombres" value="${esc(c.nombres)}" autocomplete="off"></div>
     <div><label for="${p}apellidos">Apellidos *</label><input id="${p}apellidos" value="${esc(c.apellidos)}" autocomplete="off"></div>
-    <div><label for="${p}cedula">Cédula de identidad *</label><input id="${p}cedula" value="${esc(c.cedula || 'V-')}" placeholder="V-12345678"></div>
+    <div><label for="${p}cednum">Cédula de identidad *</label><div class="ced"><select id="${p}nac" aria-label="Nacionalidad">${opts([['V', 'V'], ['E', 'E']], nac)}</select><input id="${p}cednum" value="${esc(num)}" inputmode="numeric" pattern="[0-9]*" maxlength="9" placeholder="12345678"></div></div>
     <div><label for="${p}nacimiento">Fecha de nacimiento</label><input id="${p}nacimiento" type="date" value="${esc(c.nacimiento || '')}" max="${hoy()}"></div>
-    <div><label for="${p}telefono">Teléfono</label><input id="${p}telefono" value="${esc(c.telefono)}" placeholder="+58 412 1234567" inputmode="tel"></div>
+    <div><label for="${p}telefono">Teléfono</label><input id="${p}telefono" type="tel" value="${esc(c.telefono)}" placeholder="+58 412 1234567"></div>
     <div><label for="${p}correo">Correo electrónico</label><input id="${p}correo" type="email" value="${esc(c.correo)}"></div>
-    <div class="full"><label for="${p}direccion">Dirección</label><input id="${p}direccion" value="${esc(c.direccion)}"></div>
+    <div><label for="${p}estado">Estado</label><select id="${p}estado">${opts(ESTADOS, c.estado || 'Distrito Capital')}</select></div>
     <div><label for="${p}ciudad">Ciudad</label><input id="${p}ciudad" value="${esc(c.ciudad || 'Caracas')}"></div>
-    <div><label for="${p}estado">Estado</label><input id="${p}estado" value="${esc(c.estado || 'Distrito Capital')}"></div>
+    <div class="full"><label for="${p}direccion">Dirección</label><input id="${p}direccion" value="${esc(c.direccion)}" placeholder="Urbanización, calle, edificio y apartamento"></div>
     ${conIngresos ? `<div class="full"><label for="${p}ingresos">Nivel de ingresos (según certificación) *</label><select id="${p}ingresos">${opts(ME.opciones.ingresos, c.ingresos, 'Elige…')}</select></div>` : ''}</div>`;
 }
-const leerContacto = (p) => Object.fromEntries(['nombres', 'apellidos', 'cedula', 'nacimiento', 'telefono', 'correo', 'direccion', 'ciudad', 'estado', 'ingresos'].map((k) => [k, val(p + k)]));
+const leerContacto = (p) => ({ ...Object.fromEntries(['nombres', 'apellidos', 'nacimiento', 'telefono', 'correo', 'direccion', 'ciudad', 'estado', 'ingresos'].map((k) => [k, val(p + k)])), cedula: `${val(p + 'nac') || 'V'}-${val(p + 'cednum').replace(/\D/g, '')}` });
 function validarContacto(c, conIngresos) {
   if (!c.nombres || !c.apellidos) return 'Escribe los nombres y los apellidos';
   if (!/^[VE]-?\d{6,9}$/i.test(c.cedula.replace(/\./g, ''))) return 'La cédula debe tener el formato V-12345678';
