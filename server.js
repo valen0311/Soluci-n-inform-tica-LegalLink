@@ -54,7 +54,10 @@ app.post('/webhooks/clio/:modelo', express.raw({ type: '*/*', limit: '1mb' }), (
   if (clave && firma && !verificado) return res.sendStatus(401);
   let body = {}; try { body = JSON.parse(req.body.toString('utf8') || '{}'); } catch {}
   const d = body.data || {}, evento = body.meta?.event || body.event || 'updated';
-  avisos.unshift({ id: ++avisoSeq, t: new Date().toISOString(), modelo: req.params.modelo, evento, matterId: d.matter?.id || (req.params.modelo === 'matter' ? d.id : null), texto: textoAviso(req.params.modelo, evento, d), verificado });
+  const nuevo = { id: ++avisoSeq, t: new Date().toISOString(), modelo: req.params.modelo, evento, matterId: d.matter?.id || (req.params.modelo === 'matter' ? d.id : null), texto: textoAviso(req.params.modelo, evento, d), verificado };
+  // Clio envía «updated» y «matter_closed» al cerrar: si el mismo aviso llegó hace menos de 10 s, no se repite
+  if (avisos.some((a) => a.texto === nuevo.texto && Date.now() - Date.parse(a.t) < 10000)) return res.sendStatus(200);
+  avisos.unshift(nuevo);
   avisos.length = Math.min(avisos.length, 50);
   res.sendStatus(200);
 });

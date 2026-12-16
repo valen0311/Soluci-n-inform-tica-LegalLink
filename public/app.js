@@ -12,13 +12,19 @@ const sinNum = (s) => String(s || '').replace(/^\d\.\s*/, '');
 const iniciales = (n) => String(n || '?').split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase();
 const diasEntre = (a, b) => Math.round((new Date(b + 'T12:00:00') - new Date(a + 'T12:00:00')) / 86400000);
 let ME = null, EQUIPO = [];
+// Cada vez que se pinta una vista sube VISTA. Una lectura (GET) que responde cuando ya se está mostrando
+// otra vista se descarta (VIEJA), para que una respuesta lenta de Clio no pinte encima de la pantalla actual.
+let VISTA = 0;
+const VIEJA = new Error('');
 
 async function api(path, opts = {}) {
   const o = { method: opts.method || 'GET', headers: {} };
   if (opts.form) o.body = opts.form;
   else if (opts.body) { o.body = JSON.stringify(opts.body); o.headers['Content-Type'] = 'application/json'; }
+  const v = VISTA;
   const r = await fetch('/api' + path, o);
   const j = await r.json().catch(() => ({}));
+  if (o.method === 'GET' && !opts.libre && v !== VISTA) throw VIEJA;
   if (r.status === 401) { ME = null; render(); throw new Error(j.error || 'Inicia sesión'); }
   if (!r.ok) throw new Error(j.error || 'Algo salió mal. Intenta de nuevo.');
   return j;
@@ -30,7 +36,7 @@ function toast(msg) {
 const showErr = (el, e) => { if (el) el.innerHTML = icon('error') + esc(e.message || e); else alert(e.message || e); };
 async function act(btn, errEl, fn) {
   if (btn) btn.disabled = true; if (errEl) errEl.textContent = '';
-  try { await fn(); } catch (e) { showErr(errEl, e); } finally { if (btn) btn.disabled = false; }
+  try { await fn(); } catch (e) { if (e !== VIEJA) showErr(errEl, e); } finally { if (btn) btn.disabled = false; }
 }
 // Cambiar de usuario: además de salir del portal, cierra la sesión de Clio en una ventana breve,
 // para que al volver a entrar Clio pida el correo y la contraseña de la otra persona
@@ -91,7 +97,7 @@ const routes = [
 async function render() {
   if (!ME) {
     try { ME = await (await fetch('/api/me')).json(); if (!ME.id) ME = null; } catch { ME = null; }
-    if (ME) EQUIPO = await api('/usuarios').catch(() => []);
+    if (ME) EQUIPO = await api('/usuarios', { libre: true }).catch(() => []);
   }
   if (!ME) return login();
   $('#solo').innerHTML = ''; $('#shell').hidden = false;
@@ -104,7 +110,7 @@ async function render() {
   main.className = ''; main.onclick = null; main.onchange = null; main.oninput = null; main.onkeydown = null;
   for (const [re, fn] of routes) {
     const m = h.match(re);
-    if (m) { main.innerHTML = '<p class="empty">Cargando…</p>'; try { await fn(...m.slice(1)); } catch (e) { main.innerHTML = `<div class="page"><div class="err">${icon('error')}${esc(e.message)}</div></div>`; } main.scrollTop = 0; main.focus({ preventScroll: true }); return; }
+    if (m) { ++VISTA; main.innerHTML = '<p class="empty">Cargando…</p>'; try { await fn(...m.slice(1)); } catch (e) { if (e === VIEJA) return; main.innerHTML = `<div class="page"><div class="err">${icon('error')}${esc(e.message)}</div></div>`; } main.scrollTop = 0; main.focus({ preventScroll: true }); return; }
   }
   location.hash = '#/';
 }
@@ -125,8 +131,14 @@ document.addEventListener('focusout', (ev) => {
 let ultimaVista = Date.now();
 window.addEventListener('focus', () => {
   if (!ME || Date.now() - ultimaVista < 3000) return;
-  const escrito = $$('#main textarea, #main input:not([type=checkbox]):not([type=radio]):not([type=date]):not([type=search]):not([type=file])').some((x) => x.value && x.value !== x.defaultValue);
-  if (!escrito && !$('#main .wizard')) render();
+  // No refrescar si la persona dejó algo a medias: texto escrito, una opción marcada o una lista cambiada
+  const escrito = $$('#main textarea, #main input:not([type=checkbox]):not([type=radio]):not([type=date]):not([type=search]):not([type=file])').some((x) => x.value && x.value !== x.defaultValue)
+    || $$('#main input[type=radio], #main input[type=checkbox]:not([data-a])').some((x) => x.checked !== x.defaultChecked)
+    || $$('#main select').some((x) => [...x.options].some((o) => o.selected !== o.defaultSelected));
+  if (escrito || $('#main .wizard') || $('#main .abu')) return;
+  // Refresca conservando la posición de la página
+  const y = main.scrollTop;
+  render().then(() => { main.scrollTop = y; });
 });
 window.addEventListener('blur', () => { ultimaVista = Date.now(); });
 
@@ -511,7 +523,12 @@ async function detalle(id, tab = 'panel') {
     <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/caso/${id}/${k}" aria-selected="${k === tab}">${t}</a>`).join('')}</div>
     ${vistas[tab] || vistas.panel}</div>`;
 
-  const reload = (msg) => { if (msg) toast(msg); detalle(id, tab); };
+  const reload = (msg) => {
+    if (msg) toast(msg);
+    const m = location.hash.match(/^#\/caso\/(\d+)(?:\/(\w+))?$/);
+    if (!m || m[1] !== String(id)) return; // ya se navegó a otra pantalla
+    ++VISTA; detalle(id, m[2] || 'panel').catch((e) => { if (e !== VIEJA) toast(e.message); });
+  };
   const radio = (n) => { const r = $(`input[name=${n}]:checked`); return r ? r.value === 'si' : undefined; };
   const paso = (b, body) => act(b, $('#eP'), async () => { const r = await api(`/casos/${id}/paso`, { method: 'POST', body }); reload(r.mensaje); });
   main.onclick = async (ev) => {
@@ -698,7 +715,7 @@ let AVISOS = [], ultimoAviso = 0, sinLeer = 0, avisosActivos = false;
 async function revisarAvisos() {
   if (!ME) return;
   try {
-    const r = await api('/avisos?desde=' + ultimoAviso); avisosActivos = r.activos;
+    const r = await api('/avisos?desde=' + ultimoAviso, { libre: true }); avisosActivos = r.activos;
     if (r.avisos.length) {
       if (ultimoAviso) { sinLeer += r.avisos.length; toast('Clio: ' + r.avisos[0].texto); }
       AVISOS = [...r.avisos, ...AVISOS].slice(0, 30); ultimoAviso = AVISOS[0].id;
