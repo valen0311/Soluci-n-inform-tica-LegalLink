@@ -141,6 +141,7 @@ table.inner{background:#FAFAFA;border-radius:6px}table.inner th,table.inner td{p
 .puente{border:1px solid var(--borde);border-radius:8px;padding:12px;margin-top:12px;display:flex;flex-direction:column}.puente .meta{margin-top:4px}
 a.kpi{text-decoration:none;color:inherit}a.kpi:hover{border-color:var(--enlace)}.kpi b.venc{color:var(--rojo)}
 td.wrap{white-space:normal}
+.btn.text.rojo{color:var(--rojo)}.confirm{background:#FDF3F2;border:1px solid #F1C9C5;border-radius:8px;padding:10px 12px}.confirm label{margin-top:0}
 .ced{display:flex;gap:6px}.ced select{width:64px;flex:0 0 64px}
 .hint{color:var(--rojo);font-size:12.5px;margin-top:4px}.hint:empty{display:none}
 input[aria-invalid=true]{border-color:var(--rojo)}

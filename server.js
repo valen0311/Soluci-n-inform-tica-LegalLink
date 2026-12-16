@@ -547,6 +547,24 @@ api.get('/documentos', wrap(async (req, res) => {
   const visibles = new Set(ms.filter((m) => req.s.user.rol !== 'estudiante' || m.responsible_staff?.id === req.s.user.id).map((m) => m.id));
   res.json(ds.filter((d) => d.matter && visibles.has(d.matter.id)));
 }));
+// RNF-03: eliminación con registro de fecha, hora, usuario y motivo (nota de auditoría en el expediente)
+api.delete('/documentos/:id', supervisor, wrap(async (req, res) => {
+  const motivo = txt(req.body?.motivo);
+  if (motivo.length < 5) throw bad('Indica el motivo de la eliminación');
+  const d = await clio.call(req.s, 'GET', `documents/${req.params.id}`, { query: { fields: 'id,name,matter{id,display_number},latest_document_version{version_number}' } });
+  await clio.call(req.s, 'DELETE', `documents/${d.id}`);
+  const ahora = new Date().toLocaleString('es-VE', { timeZone: 'America/Caracas' });
+  await nota(req.s, d.matter.id, `Documento eliminado: ${d.name}`, `Eliminado por ${req.s.user.nombre} el ${ahora}. Versión vigente: v${d.latest_document_version?.version_number || 1}. Motivo: ${motivo}. El archivo queda en la papelera de Clio.`);
+  res.json({ ok: true });
+}));
+api.get('/auditoria', wrap(async (req, res) => {
+  const [ns, ms] = await Promise.all([
+    clio.call(req.s, 'GET', 'notes', { query: { type: 'Matter', fields: 'id,subject,detail,created_at,author{name},matter{id,display_number}', limit: 200 } }),
+    clio.call(req.s, 'GET', 'matters', { query: { fields: 'id,responsible_staff{id}', limit: 200 } }),
+  ]);
+  const visibles = new Set(ms.filter((m) => req.s.user.rol !== 'estudiante' || m.responsible_staff?.id === req.s.user.id).map((m) => m.id));
+  res.json(ns.filter((n) => /^Documento eliminado/.test(n.subject) && visibles.has(n.matter?.id)).sort((a, b) => b.created_at.localeCompare(a.created_at)));
+}));
 api.get('/documentos/:id/versiones', wrap(async (req, res) => {
   res.json(await clio.call(req.s, 'GET', `documents/${req.params.id}/versions`, { query: { fields: 'id,version_number,created_at,creator{name},size' } }));
 }));
