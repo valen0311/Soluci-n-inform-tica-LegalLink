@@ -397,7 +397,7 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
     await moverFase(req.s, raw, 4); msg = 'Enviado a revisión del profesor';
   } else if (d.accion === 'revision' && f === 4) {
     if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor revisa y aprueba');
-    if (d.decision === 'aprobar') { await moverFase(req.s, raw, 5); await nota(req.s, id, `Aprobado por ${u.nombre}`, txt(d.comentario) || 'Aprobado sin observaciones.'); msg = 'Aprobado'; }
+    if (d.decision === 'aprobar') { await moverFase(req.s, raw, 5); await nota(req.s, id, `Aprobado y firmado por ${u.nombre}`, txt(d.comentario) || 'Hallazgos aprobados sin observaciones.'); msg = 'Aprobado y firmado'; }
     else if (d.decision === 'observar') { if (!txt(d.comentario)) throw bad('Escribe qué debe corregir el estudiante'); await moverFase(req.s, raw, 3); await nota(req.s, id, `Observaciones de ${u.nombre}`, txt(d.comentario)); msg = 'Correcciones enviadas al estudiante'; }
     else throw bad('Decisión no válida');
   } else if (d.accion === 'cerrar' && f === 5) {
@@ -488,6 +488,14 @@ api.post('/casos/:id/documentos', upload.single('archivo'), wrap(async (req, res
   let name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
   if (req.body.prefijo === 'ingresos') { const { caso } = await getMatter(req.s, req.params.id); name = `Certificación de ingresos - ${caso.solicitante?.name} ${(name.match(/\.[a-z0-9]+$/i) || [''])[0]}`.replace(' .', '.'); }
   res.json(await clio.uploadDocument(req.s, { matterId: req.params.id, documentId: req.body.documentoId || null, name, buffer: req.file.buffer, contentType: req.file.mimetype }));
+}));
+api.get('/documentos', wrap(async (req, res) => {
+  const [ds, ms] = await Promise.all([
+    clio.call(req.s, 'GET', 'documents', { query: { fields: 'id,name,created_at,updated_at,latest_document_version{version_number},matter{id,display_number}', limit: 200, order: 'updated_at(desc)' } }),
+    clio.call(req.s, 'GET', 'matters', { query: { fields: 'id,responsible_staff{id}', limit: 200 } }),
+  ]);
+  const visibles = new Set(ms.filter((m) => req.s.user.rol !== 'estudiante' || m.responsible_staff?.id === req.s.user.id).map((m) => m.id));
+  res.json(ds.filter((d) => d.matter && visibles.has(d.matter.id)));
 }));
 api.get('/documentos/:id/versiones', wrap(async (req, res) => {
   res.json(await clio.call(req.s, 'GET', `documents/${req.params.id}/versions`, { query: { fields: 'id,version_number,created_at,creator{name},size' } }));

@@ -110,6 +110,7 @@ async function call(sess, method, path, { query = {}, body } = {}) {
     return db.matters.filter((m) => !query.client_id || String(m.client.id) === String(query.client_id));
   }
   if (res === 'documents' && sub === 'versions') return [...(db.versions[id] || [])].reverse();
+  if (res === 'documents' && method === 'GET' && !id && !query.matter_id) return db.documents.map((d) => ({ ...d, matter: { id: d.matter.id, display_number: db.matters.find((x) => x.id === d.matter.id)?.display_number } }));
   for (const k of ['tasks', 'notes', 'documents', 'calendar_entries']) {
     if (res !== k) continue;
     if (method === 'GET') return byMatter(db[k], query);

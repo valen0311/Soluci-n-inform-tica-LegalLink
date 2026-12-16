@@ -48,6 +48,7 @@ function vence(t) {
   return fecha(t.due_at);
 }
 
+const tipoDoc = (n) => (/ingreso|recaudo|c[eé]dula/i.test(n) ? 'Recaudos y certificaciones' : /^Citaci/i.test(n) ? 'Citaciones' : /acta|constancia/i.test(n) ? 'Actas y constancias' : /remisi|copia del expediente|acuse/i.test(n) ? 'Remisión' : /borrador|informe|asesor/i.test(n) ? 'Borradores y documentos legales' : 'Otros documentos');
 // Pasos de cada proceso (Visión, figuras 5 y 6) y quién actúa
 const PASOS = {
   asesoria: ['Evaluar la elegibilidad: ¿puede ser atendida?', 'Realizar la entrevista inicial', 'Investigar y elaborar el análisis jurídico', 'Redactar el documento o la asesoría', 'Revisar y validar (profesor)', 'Entregar la asesoría y cerrar (profesor)'],
@@ -67,6 +68,7 @@ const routes = [
   [/^#\/contactos\/nuevo$/, () => formContacto()],
   [/^#\/contacto\/(\d+)\/editar$/, (id) => formContacto(id)],
   [/^#\/contacto\/(\d+)$/, contacto],
+  [/^#\/documentos$/, documentosGeneral],
   [/^#\/tareas$/, tareas],
   [/^#\/calendario$/, calendario],
   [/^#\/abu(?:\/(\d+))?$/, abu],
@@ -81,7 +83,7 @@ async function render() {
   if (!ME) return login();
   $('#solo').innerHTML = ''; $('#shell').hidden = false;
   const h = location.hash || '#/';
-  const links = [['#/', 'home', ME.rol === 'estudiante' ? 'Mi día' : 'Bandeja'], ['#/expedientes', 'work', 'Expedientes'], ['#/contactos', 'contacts', 'Contactos'], ['#/tareas', 'checklist', 'Tareas'], ['#/calendario', 'calendar_month', 'Calendario'], null, ['#/abu', 'auto_awesome', 'Asistente Abu']];
+  const links = [['#/', 'home', ME.rol === 'estudiante' ? 'Mi día' : 'Bandeja'], ['#/expedientes', 'work', 'Expedientes'], ['#/contactos', 'contacts', 'Contactos'], ['#/documentos', 'folder_open', 'Documentos'], ['#/tareas', 'checklist', 'Tareas'], ['#/calendario', 'calendar_month', 'Calendario'], null, ['#/abu', 'auto_awesome', 'Asistente Abu']];
   if (esSup()) links.push(['#/indicadores', 'monitoring', 'Indicadores'], ['#/universidad', 'school', 'Universidad']);
   const activo = (u) => (u === '#/' ? h === '#/' || h === '#' : u === '#/expedientes' ? h.startsWith('#/expedientes') || h.startsWith('#/caso') : u === '#/contactos' ? h.startsWith('#/contacto') : h.startsWith(u));
   $('#nav').innerHTML = links.map((l) => (l ? `<a href="${l[0]}" ${activo(l[0]) ? 'aria-current="page"' : ''}>${icon(l[1])}<span class="l">${l[2]}</span></a>` : '<hr>')).join('');
@@ -161,8 +163,15 @@ async function expedientes() {
   main.innerHTML = `<div class="page"><div class="head"><h1>Expedientes</h1><a class="btn" href="#/expedientes/nuevo">${icon('add')}Nuevo expediente</a></div>
     <div class="tablebox"><div class="toolbar"><div class="seg" role="group" aria-label="Estado">${[['Open', 'Abiertos'], ['Closed', 'Cerrados'], ['todos', 'Todos']].map(([k, t]) => `<button data-e="${k}">${t}<span class="n">${n(k)}</span></button>`).join('')}</div>
       <div class="filters"><select id="fa" aria-label="Área">${opts(['Asesoría', 'Conciliación'], '', 'Todas las áreas')}</select><select id="fp" aria-label="Profesor">${opts(profesores().map((p) => [p.id, p.nombre]), '', 'Todos los profesores')}</select>
-      <input id="fq" type="search" placeholder="Buscar expedientes" aria-label="Buscar expedientes"></div></div><div id="tabla"></div></div></div>`;
-  main.onclick = (ev) => { const b = ev.target.closest('[data-e]'); if (b) { f.estado = b.dataset.e; pintar(); } };
+      <input id="fq" type="search" placeholder="Buscar expedientes" aria-label="Buscar expedientes"><button class="btn sec sm" id="csv">${icon('download')}Exportar</button></div></div><div id="tabla"></div></div></div>`;
+  main.onclick = (ev) => {
+    const b = ev.target.closest('[data-e]'); if (b) { f.estado = b.dataset.e; pintar(); }
+    if (ev.target.closest('#csv')) {
+      const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
+      const filas = [['Expediente', 'Solicitante', 'Área', 'Materia', 'Sede', 'Fase', 'Estado', 'Profesor asesor', 'Estudiante', 'Apertura', 'Cierre', 'Resultado'], ...casos.filter((c) => (f.estado === 'todos' || c.estado === f.estado)).map((c) => [c.numero, c.solicitante?.name, c.area, c.materia, c.sede, sinNum(c.fases[c.faseActual]), c.estado === 'Open' ? 'Abierto' : 'Cerrado', c.profesor?.name, c.estudiante?.name, c.apertura, c.cierre, c.resultado])];
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + filas.map((x) => x.map(q).join(';')).join('\r\n')], { type: 'text/csv' })); a.download = `expedientes-${hoy()}.csv`; a.click();
+    }
+  };
   main.oninput = (ev) => { if (ev.target.id === 'fq') { f.q = ev.target.value; pintar(); } };
   main.onchange = (ev) => { if (ev.target.id === 'fa') f.area = ev.target.value; if (ev.target.id === 'fp') f.profesor = ev.target.value; pintar(); };
   pintar();
@@ -395,11 +404,12 @@ function panelPaso(c) {
     const doc = [...c.documentos].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
     return `<div class="callout">${enc(PASOS[c.proceso][4])}<p class="meta">Última versión: ${doc ? `<a href="/api/documentos/${doc.id}/descargar" target="_blank" rel="noopener">${esc(doc.name)}</a> (v${doc.latest_document_version?.version_number || 1})` : 'sin documentos'}.</p>
       <label for="rev">Comentario para el estudiante</label><textarea id="rev" placeholder="Obligatorio si pides correcciones"></textarea>
-      <div class="actions"><button class="btn" data-a="aprobar">${icon('check')}Aprobar</button><button class="btn sec" data-a="observar">Pedir correcciones</button></div><div class="err" id="eP"></div></div>`;
+      <div class="actions"><button class="btn" data-a="aprobar">${icon('verified')}Aprobar y firmar</button><button class="btn sec" data-a="observar">Pedir correcciones</button></div><div class="err" id="eP"></div></div>`;
   }
   if (f === 5) {
-    if (!sup) return espera('profesor asesor');
-    return `<div class="callout">${enc(PASOS[c.proceso][5])}
+    const firma = c.notas.find((n) => /^Aprobado y firmado/.test(n.subject));
+    if (!sup) return `<div class="callout muted"><h2>${icon('verified')} Firmado${firma ? ' · ' + esc(firma.subject.replace('Aprobado y firmado por ', '')) : ''}</h2><p class="meta">${esc(PASOS[c.proceso][5])}: le corresponde al profesor asesor.</p></div>`;
+    return `<div class="callout">${enc(PASOS[c.proceso][5])}${firma ? `<p class="meta">${icon('verified')} Estado: <b>Firmado</b> por ${esc(firma.subject.replace('Aprobado y firmado por ', ''))} · ${fechaHora(firma.created_at)}</p>` : ''}
       <label for="res">Resultado del caso *</label><select id="res">${opts(ME.resultadosPorArea[c.areaId], conc ? 'Conciliación exitosa (acta)' : '', 'Elige el resultado…')}</select>
       ${conc ? '' : `<label>Forma de entrega *</label>${si('entrega', 'Escrita', 'Verbal')}`}
       <button class="btn" data-a="cerrar" style="margin-top:12px">${icon('lock')}Cerrar expediente</button><div class="err" id="eP"></div></div>`;
@@ -411,7 +421,7 @@ async function detalle(id, tab = 'panel') {
   const c = await api('/casos/' + id);
   const abierto = c.estado === 'Open', f = c.faseActual;
   const pend = c.actividades.filter((t) => t.status !== 'complete').length;
-  const tabs = [['panel', 'Panel'], ['actividades', `Actividades (${pend})`], ['documentos', `Documentos (${c.documentos.length})`], ['notas', `Notas (${c.notas.length})`], ['calendario', `Calendario (${c.audiencias.length})`], ['contactos', 'Contactos']];
+  const tabs = [['panel', 'Panel'], ['actividades', `Actividades (${pend})`], ['documentos', `Documentos (${c.documentos.length})`], ['notas', `Notas (${c.notas.length})`], ['calendario', `Calendario (${c.audiencias.length})`], ['contactos', 'Contactos'], ['historial', 'Historial']];
   const tracker = `<ol class="tracker" aria-label="Fases del expediente">${c.fases.map((n, i) => `<li class="${i < f || !abierto ? 'done' : i === f ? 'now' : ''}" ${i === f && abierto ? 'aria-current="step"' : ''}>${esc(sinNum(n))}</li>`).join('')}</ol>`;
   const s = c.solicitante || {};
   const persona = (p, rolTxt) => `<a class="contact" href="#/contacto/${p.id}"><span class="avatar">${esc(iniciales(p.nombre || p.name))}</span><div>${esc(p.nombre || p.name)}<div class="meta">${rolTxt}${p.cedula ? ' · ' + esc(p.cedula) : ''}</div></div></a>`;
@@ -450,8 +460,19 @@ async function detalle(id, tab = 'panel') {
       <div class="card"><h2>Próximas actividades</h2><ul class="list">${c.actividades.filter((t) => t.status !== 'complete').slice(0, 4).map((t) => `<li><div class="t">${esc(t.name)}<small>${vence(t)}</small></div></li>`).join('') || '<li class="meta">Ninguna.</li>'}</ul></div>
       <div class="card"><h2>Calendario</h2><ul class="list">${c.audiencias.map((e) => `<li>${icon('event')}<div class="t">${esc(e.summary)}<small>${fechaHora(e.start_at)}</small></div></li>`).join('') || '<li class="meta">Sin eventos.</li>'}</ul></div></div></div>`,
     actividades, documentos, notas, calendario, contactos: contactosTab,
+    historial: (() => {
+      const ev = [
+        ...c.notas.map((n) => ({ t: n.created_at, i: 'sticky_note_2', txt: n.subject, q: n.author?.name })),
+        ...c.documentos.map((d) => ({ t: d.updated_at || d.created_at, i: 'description', txt: `Documento: ${d.name} (v${d.latest_document_version?.version_number || 1})` })),
+        ...c.actividades.map((a) => ({ t: (a.completed_at || (a.due_at + 'T08:00:00')), i: a.status === 'complete' ? 'task_alt' : 'pending_actions', txt: `${a.status === 'complete' ? 'Actividad completada' : 'Actividad programada'}: ${a.name}`, q: a.assignee?.name })),
+        ...c.audiencias.map((e) => ({ t: e.start_at, i: 'event', txt: e.summary })),
+        { t: c.apertura + 'T08:00:00', i: 'create_new_folder', txt: `Expediente abierto (${c.area})` },
+        ...(c.cierre ? [{ t: c.cierre + 'T18:00:00', i: 'lock', txt: `Expediente cerrado · ${c.resultado || ''}` }] : []),
+      ].filter((x) => x.t).sort((a, b) => b.t.localeCompare(a.t));
+      return `<div class="card"><h2>Historial del expediente</h2><ul class="timeline">${ev.map((x) => `<li>${icon(x.i)}<div><div>${esc(x.txt)}</div><div class="meta">${fechaHora(x.t)}${x.q ? ' · ' + esc(x.q) : ''}</div></div></li>`).join('')}</ul></div>`;
+    })(),
   };
-  main.innerHTML = `<div class="page"><div class="mhead"><span class="num">${esc(c.numero)}</span><span class="pill ${abierto ? '' : 'cerrado'}">${abierto ? 'Abierto' : 'Cerrado'}</span><span class="stagechip">${esc(c.fases[f] || '')}</span>
+  main.innerHTML = `<div class="page"><div class="mhead"><span class="num">${esc(c.numero)}</span><span class="pill ${abierto ? '' : 'cerrado'}">${abierto ? 'Abierto' : 'Cerrado'}</span><span class="stagechip">${esc(c.fases[f] || '')}</span>${abierto && f === 5 ? `<span class="pill">${icon('verified')} Firmado</span>` : ''}
       <span class="sp"></span>${abierto ? `<a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Investigar con Abu</a>` : ''}${esSup() && abierto ? `<a class="btn" href="#/caso/${c.id}/editar">Editar expediente</a>` : ''}</div>
     <div class="sub">${esc(c.descripcion)}</div>
     <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/caso/${id}/${k}" aria-selected="${k === tab}">${t}</a>`).join('')}</div>
@@ -604,5 +625,29 @@ async function universidad() {
   });
 }
 
+
+// ---------- Documentos (RF-09, RNF-03): todos los documentos de los expedientes ----------
+async function documentosGeneral() {
+  const docs = await api('/documentos');
+  const f = { tipo: '', q: '' };
+  const tipos = ['Recaudos y certificaciones', 'Borradores y documentos legales', 'Actas y constancias', 'Citaciones', 'Remisión', 'Otros documentos'];
+  const pintar = () => {
+    const l = docs.filter((d) => (!f.tipo || tipoDoc(d.name) === f.tipo) && (!f.q || [d.name, d.matter?.display_number].join(' ').toLowerCase().includes(f.q)));
+    $('#tabla').innerHTML = l.length ? `<table><thead><tr><th>Nombre</th><th>Tipo</th><th>Expediente</th><th>Versión</th><th>Última modificación</th><th></th></tr></thead><tbody>${l.map((d) => `<tr><td class="wrap">${icon(/\.pdf$/i.test(d.name) ? 'picture_as_pdf' : 'description')} ${esc(d.name)}</td><td>${esc(tipoDoc(d.name))}</td><td><a href="#/caso/${d.matter.id}/documentos">${esc(d.matter.display_number)}</a></td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fechaHora(d.updated_at)}</td>
+      <td style="text-align:right"><button class="btn text" data-v="${d.id}">Historial</button><a class="btn text" href="/api/documentos/${d.id}/descargar" target="_blank" rel="noopener">Abrir</a></td></tr><tr class="vers" id="v${d.id}" hidden><td colspan="6"></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No hay documentos con estos filtros.</div>';
+  };
+  main.innerHTML = `<div class="page"><div class="head"><div><h1>Documentos</h1><div class="sub">Todos los documentos de ${ME.rol === 'estudiante' ? 'tus expedientes' : 'los expedientes'}, guardados en Clio con control de versiones. Para subir uno, entra al expediente.</div></div></div>
+    <div class="tablebox"><div class="toolbar"><span class="meta">${docs.length} documentos</span><div class="filters"><select id="dt" aria-label="Tipo">${opts(tipos, '', 'Todos los tipos')}</select><input id="dq" type="search" placeholder="Buscar por nombre o expediente" aria-label="Buscar documentos"></div></div><div id="tabla"></div></div></div>`;
+  main.oninput = (ev) => { if (ev.target.id === 'dq') { f.q = ev.target.value.toLowerCase(); pintar(); } };
+  main.onchange = (ev) => { if (ev.target.id === 'dt') { f.tipo = ev.target.value; pintar(); } };
+  main.onclick = async (ev) => {
+    const b = ev.target.closest('[data-v]'); if (!b) return;
+    const fila = $('#v' + b.dataset.v); fila.hidden = !fila.hidden; if (fila.hidden) return;
+    fila.firstElementChild.innerHTML = '<span class="meta">Cargando…</span>';
+    const vs = await api(`/documentos/${b.dataset.v}/versiones`).catch(() => []);
+    fila.firstElementChild.innerHTML = `<table class="inner"><thead><tr><th>Versión</th><th>Subida por</th><th>Fecha</th><th>Tamaño</th></tr></thead><tbody>${vs.map((v) => `<tr><td>v${v.version_number}</td><td>${esc(v.creator?.name || '—')}</td><td>${fechaHora(v.created_at)}</td><td>${v.size ? Math.round(v.size / 1024) + ' KB' : '—'}</td></tr>`).join('')}</tbody></table>`;
+  };
+  pintar();
+}
 
 render();
