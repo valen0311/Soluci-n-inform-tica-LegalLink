@@ -49,20 +49,42 @@ const exchangeCode = (code) => tokenRequest({ grant_type: 'authorization_code', 
 const refreshToken = (refresh) => tokenRequest({ grant_type: 'refresh_token', refresh_token: refresh });
 
 // Llamada genérica. `sess.tokens` se renueva automáticamente si vence.
+// Clio limita cada usuario a ~50 consultas por minuto. Para no llegar al límite:
+//  · las lecturas (GET) repetidas en pocos segundos se responden desde una caché corta de la sesión,
+//    que se vacía en cuanto esa sesión escribe algo (POST/PATCH/PUT/DELETE);
+//  · si Clio responde 429, se espera lo que indique (Retry-After) y se reintenta.
+const CACHE_MS = 10000;
+const SIN_CACHE = /^document_automations/; // se consulta en bucle hasta que el PDF esté listo
 async function call(sess, method, path, { query, body } = {}) {
   if (sess.tokens.expires - Date.now() < 60000 && sess.tokens.refresh) {
     sess.tokens = await refreshToken(sess.tokens.refresh);
   }
   const qs = query ? '?' + new URLSearchParams(query) : '';
-  const r = await fetchR(`${CLIO_BASE}/api/v4/${path}.json${qs}`, {
-    method,
-    headers: { Authorization: `Bearer ${sess.tokens.access}`, 'Content-Type': 'application/json' },
-    body: body ? JSON.stringify({ data: body }) : undefined,
-  });
-  if (r.status === 204) return null;
-  const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new ClioError(r.status, json?.error?.message || `Error ${r.status} en Clio`);
-  return json.data;
+  const key = path + qs;
+  sess.cache ||= new Map();
+  if (method === 'GET' && !SIN_CACHE.test(path)) {
+    const hit = sess.cache.get(key);
+    if (hit && Date.now() - hit.t < CACHE_MS) return structuredClone(hit.data);
+  } else if (method !== 'GET') sess.cache.clear();
+  for (let intento = 1; ; intento++) {
+    const r = await fetchR(`${CLIO_BASE}/api/v4/${path}.json${qs}`, {
+      method,
+      headers: { Authorization: `Bearer ${sess.tokens.access}`, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify({ data: body }) : undefined,
+    });
+    if (r.status === 429 && intento <= 3) {
+      const seg = Math.min(65, Number(r.headers.get('retry-after')) || 20);
+      console.warn(`Clio pidió esperar ${seg}s (límite de consultas); reintentando ${path}`);
+      await espera(seg * 1000 + 300);
+      continue;
+    }
+    if (r.status === 204) return null;
+    const json = await r.json().catch(() => ({}));
+    if (r.status === 429) throw new ClioError(429, 'Clio está limitando las consultas por un momento. Espera unos segundos y vuelve a intentar.');
+    if (!r.ok) throw new ClioError(r.status, json?.error?.message || `Error ${r.status} en Clio`);
+    if (method === 'GET' && !SIN_CACHE.test(path)) sess.cache.set(key, { t: Date.now(), data: structuredClone(json.data) });
+    return json.data;
+  }
 }
 
 // Subida de documentos en 3 pasos (crear registro → PUT al almacenamiento → confirmar).
