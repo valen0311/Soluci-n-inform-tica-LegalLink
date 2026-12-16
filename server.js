@@ -16,6 +16,7 @@ const crypto = require('crypto');
 const path = require('path');
 const multer = require('multer');
 const C = require('./src/config');
+const DOCS = require('./src/documentos');
 
 const MOCK = process.env.CLIO_MOCK === '1' || process.argv.includes('--demo');
 const clio = MOCK ? require('./src/mock') : require('./src/clio');
@@ -249,20 +250,33 @@ api.get('/casos', wrap(async (req, res) => {
   res.json(casos);
 }));
 
-api.get('/casos/:id', wrap(async (req, res) => {
-  const id = req.params.id, q = (fields, extra = {}) => ({ query: { matter_id: id, fields, ...extra } });
-  const { caso } = await getMatter(req.s, id);
-  if (!puedeVer(req.s.user, caso)) throw Object.assign(new Error('Este expediente no está asignado a ti'), { status: 403 });
+async function casoCompleto(s, id, u) {
+  const q = (fields, extra = {}) => ({ query: { matter_id: id, fields, ...extra } });
+  const { caso } = await getMatter(s, id);
+  if (u && !puedeVer(u, caso)) throw Object.assign(new Error('Este expediente no está asignado a ti'), { status: 403 });
   const [actividades, documentos, notas, audiencias, relaciones, solicitante] = await Promise.all([
-    clio.call(req.s, 'GET', 'tasks', q('id,name,description,priority,due_at,status,completed_at,assignee{id,name}')),
-    clio.call(req.s, 'GET', 'documents', q('id,name,created_at,updated_at,latest_document_version{version_number}')),
-    clio.call(req.s, 'GET', 'notes', q('id,subject,detail,created_at,author{name}', { type: 'Matter' })),
-    clio.call(req.s, 'GET', 'calendar_entries', q('id,summary,description,start_at,end_at,location')),
-    clio.call(req.s, 'GET', 'relationships', q('id,description,contact{id,name}')),
-    caso.solicitante?.id ? clio.call(req.s, 'GET', `contacts/${caso.solicitante.id}`, { query: { fields: CONTACT_FIELDS } }).then(shapeContacto) : null,
+    clio.call(s, 'GET', 'tasks', q('id,name,description,priority,due_at,status,completed_at,assignee{id,name}')),
+    clio.call(s, 'GET', 'documents', q('id,name,created_at,updated_at,latest_document_version{version_number}')),
+    clio.call(s, 'GET', 'notes', q('id,subject,detail,created_at,author{name}', { type: 'Matter' })),
+    clio.call(s, 'GET', 'calendar_entries', q('id,summary,description,start_at,end_at,location')),
+    clio.call(s, 'GET', 'relationships', q('id,description,contact{id,name}')),
+    caso.solicitante?.id ? clio.call(s, 'GET', `contacts/${caso.solicitante.id}`, { query: { fields: CONTACT_FIELDS } }).then(shapeContacto) : null,
   ]);
-  res.json({ ...caso, solicitante, actividades, documentos, notas: notas.sort((a, b) => b.created_at.localeCompare(a.created_at)), audiencias, contrapartes: relaciones.filter((r) => /contraparte/i.test(r.description || '')).map((r) => ({ relacion: r.id, ...r.contact })) });
-}));
+  const contrapartes = await Promise.all(relaciones.filter((r) => /contraparte/i.test(r.description || '')).map(async (r) => {
+    const c = await clio.call(s, 'GET', `contacts/${r.contact.id}`, { query: { fields: CONTACT_FIELDS } }).then(shapeContacto).catch(() => ({}));
+    return { relacion: r.id, ...r.contact, cedula: c.cedula, telefono: c.telefono };
+  }));
+  return { ...caso, solicitante, actividades, documentos, notas: notas.sort((a, b) => b.created_at.localeCompare(a.created_at)), audiencias: audiencias.sort((a, b) => a.start_at.localeCompare(b.start_at)), contrapartes };
+}
+api.get('/casos/:id', wrap(async (req, res) => res.json(await casoCompleto(req.s, req.params.id, req.s.user))));
+
+const DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const subirGenerado = (s, matterId, nombre, buffer) => clio.uploadDocument(s, { matterId, name: nombre + '.docx', buffer, contentType: DOCX });
+async function remitir(s, caso, institucion, motivo) {
+  await subirGenerado(s, caso.id, `Oficio de remisión ${caso.numero}`, await DOCS.oficioRemision({ caso, institucion, motivo }));
+  const completo = await casoCompleto(s, caso.id);
+  await subirGenerado(s, caso.id, `Copia del expediente ${caso.numero}`, await DOCS.copiaExpediente({ caso: completo }));
+}
 
 // RF-05 + RF-06: registro del expediente (solicitante, contraparte, responsables)
 async function contactoId(s, dato, etiqueta) {
@@ -328,13 +342,19 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
 
   if (d.accion === 'elegibilidad' && f === 0) {
     // ¿Puede ser atendida? (se revisa la certificación de ingresos)
-    if (d.atendible === true) { await nota(req.s, id, 'Elegibilidad: caso atendible', txt(d.motivo) || 'Se verificó la solicitud, los recaudos y la certificación de ingresos.'); await moverFase(req.s, raw, 1); msg = 'Caso admitido'; }
-    else if (d.atendible === false) {
+    if (d.atendible === true) {
+      const ds = await clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id,name' } });
+      if (!ds.some((x) => /ingreso/i.test(x.name))) throw bad('Falta la certificación de ingresos del solicitante: súbela antes de admitir el caso');
+      await nota(req.s, id, 'Elegibilidad: caso atendible', txt(d.motivo) || 'Se verificó la solicitud, los recaudos y la certificación de ingresos.'); await moverFase(req.s, raw, 1); msg = 'Caso admitido';
+    } else if (d.atendible === false) {
       if (!txt(d.motivo)) throw bad('Indica el motivo por el que no puede ser atendido');
-      await nota(req.s, id, conc ? 'Asunto no conciliable' : 'Remisión del caso', txt(d.motivo));
+      if (!txt(d.institucion)) throw bad('Indica la institución a la que se remite el caso');
+      await nota(req.s, id, conc ? 'Asunto no conciliable' : 'Remisión del caso', `${txt(d.motivo)}\nRemitido a: ${txt(d.institucion)}`);
       await generarDocumento(req.s, id, conc ? 'noConciliable' : 'remision', `${conc ? 'Constancia de Asunto No Conciliable' : 'Constancia de Remisión'} ${caso.numero}`);
+      const completo = await casoCompleto(req.s, id);
+      await remitir(req.s, completo, txt(d.institucion), txt(d.motivo));
       await cerrar(req.s, raw, conc ? 'Asunto no conciliable' : 'Remitido');
-      msg = conc ? 'Constancia de asunto no conciliable generada y expediente cerrado' : 'Constancia de remisión generada y expediente cerrado';
+      msg = `${conc ? 'Constancia de asunto no conciliable' : 'Constancia de remisión'}, oficio de remisión y copia del expediente generados; expediente cerrado`;
     } else throw bad('Indica si el caso puede ser atendido');
   } else if (d.accion === 'entrevista' && !conc && f === 1) {
     if (txt(d.resumen).length < 15) throw bad('Resume lo conversado en la entrevista');
@@ -343,8 +363,14 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
     const aud = await clio.call(req.s, 'GET', 'calendar_entries', { query: { matter_id: id, fields: 'id' } });
     if (!aud.length) throw bad('Primero programa la audiencia en la pestaña Calendario');
     const ts = await clio.call(req.s, 'GET', 'tasks', { query: { matter_id: id, fields: 'id,name,status' } });
+    const ds = await clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id,name' } });
+    if (!ds.some((x) => /^Citación a audiencia/i.test(x.name))) throw bad('Genera las citaciones a la audiencia para ambas partes');
     if (!ts.some((t) => /notific/i.test(t.name) && t.status === 'complete')) throw bad('Marca como hecha la actividad «Notificar a la contraparte»');
     await moverFase(req.s, raw, 2); msg = 'Audiencia programada y contraparte notificada';
+  } else if (d.accion === 'confirmar' && conc && (f === 1 || f === 2)) {
+    const quien = d.parte === 'contraparte' ? (await casoCompleto(req.s, id)).contrapartes[0]?.name : caso.solicitante?.name;
+    if (!quien) throw bad('No hay contraparte registrada');
+    await nota(req.s, id, `Confirmación de asistencia: ${quien}`, `${quien} confirmó su asistencia a la audiencia de conciliación.`); msg = 'Asistencia confirmada';
   } else if (d.accion === 'audiencia' && conc && f === 2) {
     if (d.asistieron === false) {
       await nota(req.s, id, 'Audiencia: no comparecencia', txt(d.resumen) || 'No comparecieron todas las partes.');
@@ -392,6 +418,63 @@ api.post('/casos/:id/generar', supervisor, wrap(async (req, res) => {
   res.json({ ok: true });
 }));
 
+// Citaciones (salidas hacia solicitante y parte convocada)
+api.post('/casos/:id/citaciones', wrap(async (req, res) => {
+  const caso = await casoCompleto(req.s, req.params.id, req.s.user);
+  const audiencia = caso.proceso === 'conciliacion';
+  const futuros = caso.audiencias.filter((e) => new Date(e.end_at || e.start_at) > new Date());
+  const evento = futuros.find((e) => (audiencia ? /audiencia/i : /entrevista/i).test(e.summary)) || futuros[0];
+  if (!evento) throw bad(audiencia ? 'Programa primero la audiencia en la pestaña Calendario' : 'Programa primero la entrevista en la pestaña Calendario');
+  const destinatarios = [{ p: caso.solicitante, rol: 'solicitante' }, ...(audiencia ? caso.contrapartes.map((c) => ({ p: c, rol: 'parte convocada' })) : [])];
+  for (const { p, rol } of destinatarios) {
+    const buf = await DOCS.citacion({ tipo: audiencia ? 'audiencia' : 'entrevista', caso, evento, destinatario: p, rolDestinatario: rol });
+    await subirGenerado(req.s, caso.id, `${audiencia ? 'Citación a audiencia' : 'Citación a entrevista inicial'} - ${p.nombre || p.name} ${caso.numero}`, buf);
+  }
+  res.json({ ok: true, mensaje: `${destinatarios.length === 1 ? 'Citación generada' : `${destinatarios.length} citaciones generadas`} en Documentos` });
+}));
+// Copia del expediente (para la institución de remisión o para archivo)
+api.post('/casos/:id/copia', wrap(async (req, res) => {
+  const caso = await casoCompleto(req.s, req.params.id, req.s.user);
+  await subirGenerado(req.s, caso.id, `Copia del expediente ${caso.numero}`, await DOCS.copiaExpediente({ caso }));
+  res.json({ ok: true });
+}));
+// Acuse de recibo de la institución de remisión (entrada)
+api.post('/casos/:id/acuse', upload.single('archivo'), wrap(async (req, res) => {
+  if (!req.file) throw bad('Elige el archivo del acuse de recibo');
+  const { caso } = await getMatter(req.s, req.params.id);
+  const ext = (req.file.originalname.match(/\.[a-z0-9]+$/i) || [''])[0];
+  await clio.uploadDocument(req.s, { matterId: caso.id, name: `Acuse de recibo de la remisión ${caso.numero}${ext}`, buffer: req.file.buffer, contentType: req.file.mimetype });
+  await nota(req.s, caso.id, 'Acuse de recibo de la remisión', `La institución acusó recibo de la remisión. ${txt(req.body.detalle)}`.trim());
+  res.json({ ok: true });
+}));
+
+// ---------- Universidad (Escuela de Derecho) ----------
+api.get('/universidad', supervisor, wrap(async (req, res) => {
+  const [equipo, ms, ts] = await Promise.all([usuarios(req.s), clio.call(req.s, 'GET', 'matters', { query: { fields: MATTER_FIELDS, limit: 200 } }), clio.call(req.s, 'GET', 'tasks', { query: { fields: 'id,status,assignee{id}', limit: 200 } })]);
+  const casos = await Promise.all(ms.map((m) => shapeMatter(req.s, m)));
+  res.json(equipo.filter((u) => u.rol !== 'coordinador').map((u) => ({ ...u,
+    abiertos: casos.filter((c) => c.estado === 'Open' && (c.estudiante?.id === u.id || c.profesor?.id === u.id)).length,
+    cerrados: casos.filter((c) => c.estado !== 'Open' && (c.estudiante?.id === u.id || c.profesor?.id === u.id)).length,
+    actividades: ts.filter((t) => t.assignee?.id === u.id && t.status === 'complete').length })));
+}));
+api.post('/universidad/constancia', supervisor, wrap(async (req, res) => {
+  const { estudianteId, desde, hasta, horas } = req.body;
+  const equipo = await usuarios(req.s);
+  const est = equipo.find((u) => u.id === Number(estudianteId) && u.rol === 'estudiante');
+  if (!est) throw bad('Elige un estudiante');
+  if (!(Number(horas) > 0)) throw bad('Indica las horas de práctica certificadas');
+  if (!desde || !hasta || desde > hasta) throw bad('Indica un período válido');
+  const ms = await clio.call(req.s, 'GET', 'matters', { query: { fields: MATTER_FIELDS, limit: 200 } });
+  const casos = (await Promise.all(ms.map((m) => shapeMatter(req.s, m)))).filter((c) => c.estudiante?.id === est.id && c.apertura <= hasta && (!c.cierre || c.cierre >= desde));
+  const ts = await clio.call(req.s, 'GET', 'tasks', { query: { fields: 'id,status,completed_at,assignee{id}', limit: 200 } });
+  const actividades = ts.filter((t) => t.assignee?.id === est.id && t.status === 'complete' && (!t.completed_at || (t.completed_at.slice(0, 10) >= desde && t.completed_at.slice(0, 10) <= hasta))).length;
+  const prof = req.s.user.rol === 'profesor' ? req.s.user.nombre : (casos[0]?.profesor?.name || '');
+  const buf = await DOCS.constanciaPractica({ estudiante: est.nombre, profesorNombre: prof, desde, hasta, horas: Number(horas), casos, actividades });
+  res.setHeader('Content-Type', DOCX);
+  res.setHeader('Content-Disposition', `attachment; filename="Constancia de horas de practica - ${est.nombre.normalize('NFD').replace(/[\u0300-\u036f]/g, '')}.docx"`);
+  res.send(buf);
+}));
+
 // Abu → Clio: guardar análisis como nota
 api.post('/casos/:id/notas', wrap(async (req, res) => {
   const { titulo, texto } = req.body;
@@ -402,7 +485,8 @@ api.post('/casos/:id/notas', wrap(async (req, res) => {
 // RF-09: documentos con versionado
 api.post('/casos/:id/documentos', upload.single('archivo'), wrap(async (req, res) => {
   if (!req.file) throw bad('Elige un archivo');
-  const name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  let name = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  if (req.body.prefijo === 'ingresos') { const { caso } = await getMatter(req.s, req.params.id); name = `Certificación de ingresos - ${caso.solicitante?.name} ${(name.match(/\.[a-z0-9]+$/i) || [''])[0]}`.replace(' .', '.'); }
   res.json(await clio.uploadDocument(req.s, { matterId: req.params.id, documentId: req.body.documentoId || null, name, buffer: req.file.buffer, contentType: req.file.mimetype }));
 }));
 api.get('/documentos/:id/versiones', wrap(async (req, res) => {

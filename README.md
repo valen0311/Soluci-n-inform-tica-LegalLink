@@ -27,6 +27,18 @@ Portal unificado para clínicas jurídicas universitarias. Integra **Clio Manage
 | RF-11 | Cierre con resultado obligatorio, validado por área |
 | RF-12 | Indicadores: tiempo promedio de atención por área y por profesor |
 
+## Diagrama de contexto (SRS, figura 4)
+
+| Entidad externa | Entradas al sistema | Salidas del sistema |
+|---|---|---|
+| Solicitante de asesoría | Solicitud, datos de identificación, certificación de ingresos, documentos probatorios | Citación a entrevista inicial, análisis jurídico (nota), documento legal redactado, constancia de remisión |
+| Solicitante de conciliación | Solicitud, datos de identificación, certificación de ingresos, recaudos | Citación a audiencia, acta de conciliación, constancias de no acuerdo, no comparecencia y asunto no conciliable |
+| Parte convocada | Datos de identificación, confirmación de asistencia, documentos de soporte | Citación a audiencia, acta de conciliación, constancia de no acuerdo |
+| Instituciones de remisión | Acuse de recibo de la remisión | Oficio de remisión, copia del expediente |
+| Universidad (Escuela de Derecho) | Nómina de estudiantes y profesores (usuarios y grupos de Clio) | Constancia de horas de práctica, informe estadístico de gestión (CSV) |
+
+Fuera del alcance de esta versión: calificaciones y calendario académico (no hay RF que los pida). Las actas y constancias salen de plantillas de Clio (`/plantillas`); las citaciones, el oficio, la copia del expediente y la constancia de práctica se generan en `src/documentos.js` con los datos del expediente.
+
 **Roles**: se leen de los grupos de Clio. Grupo *Profesores* → profesor; administrador de Clio → coordinación (misma vista del profesor); el resto → estudiante.
 
 ## Ejecutar en local

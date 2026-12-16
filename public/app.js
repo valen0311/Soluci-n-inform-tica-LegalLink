@@ -71,6 +71,7 @@ const routes = [
   [/^#\/calendario$/, calendario],
   [/^#\/abu(?:\/(\d+))?$/, abu],
   [/^#\/indicadores$/, indicadores],
+  [/^#\/universidad$/, universidad],
 ];
 async function render() {
   if (!ME) {
@@ -81,7 +82,7 @@ async function render() {
   $('#solo').innerHTML = ''; $('#shell').hidden = false;
   const h = location.hash || '#/';
   const links = [['#/', 'home', ME.rol === 'estudiante' ? 'Mi día' : 'Bandeja'], ['#/expedientes', 'work', 'Expedientes'], ['#/contactos', 'contacts', 'Contactos'], ['#/tareas', 'checklist', 'Tareas'], ['#/calendario', 'calendar_month', 'Calendario'], null, ['#/abu', 'auto_awesome', 'Asistente Abu']];
-  if (esSup()) links.push(['#/indicadores', 'monitoring', 'Indicadores']);
+  if (esSup()) links.push(['#/indicadores', 'monitoring', 'Indicadores'], ['#/universidad', 'school', 'Universidad']);
   const activo = (u) => (u === '#/' ? h === '#/' || h === '#' : u === '#/expedientes' ? h.startsWith('#/expedientes') || h.startsWith('#/caso') : u === '#/contactos' ? h.startsWith('#/contacto') : h.startsWith(u));
   $('#nav').innerHTML = links.map((l) => (l ? `<a href="${l[0]}" ${activo(l[0]) ? 'aria-current="page"' : ''}>${icon(l[1])}<span class="l">${l[2]}</span></a>` : '<hr>')).join('');
   $('#who').innerHTML = `<div>${esc(ME.nombre)}<small>${rolNombre[ME.rol]}</small></div><span class="avatar" aria-hidden="true">${esc(iniciales(ME.nombre))}</span><a class="iconbtn" href="/auth/logout" title="Cerrar sesión" aria-label="Cerrar sesión">${icon('logout')}</a>`;
@@ -322,33 +323,54 @@ async function editarExpediente(id) {
 }
 
 // ---------- Detalle del expediente ----------
+function confirmaciones(c) {
+  const conf = (n) => c.notas.some((x) => x.subject === `Confirmación de asistencia: ${n}`);
+  return [[c.solicitante?.nombre, 'solicitante'], ...c.contrapartes.map((p) => [p.name, 'contraparte'])].map(([n, rol]) => `<li class="${conf(n) ? 'ok' : ''}">${icon(conf(n) ? 'check_circle' : 'radio_button_unchecked')} Confirmación de asistencia · ${esc(n)} (${rol === 'solicitante' ? 'solicitante' : 'parte convocada'})${conf(n) ? '' : ` · <button class="btn text" data-a="confirmar" data-parte="${rol}">registrar confirmación</button>`}</li>`).join('');
+}
 function panelPaso(c) {
   const f = c.faseActual, conc = c.proceso === 'conciliacion', sup = esSup();
-  if (c.estado !== 'Open') return `<div class="callout"><h2>${icon('lock')} Expediente cerrado</h2><p>Resultado: <b>${esc(c.resultado || '—')}</b> · Cierre: ${fecha(c.cierre)} · ${diasEntre(c.apertura, c.cierre || hoy())} días de atención.</p></div>`;
+  if (c.estado !== 'Open') {
+    const remitido = /Remitido|no conciliable/i.test(c.resultado || ''), acuse = c.documentos.find((d) => /^Acuse de recibo/i.test(d.name));
+    const of = c.documentos.find((d) => /^Oficio de remisión/i.test(d.name)), cp = c.documentos.find((d) => /^Copia del expediente/i.test(d.name));
+    return `<div class="callout"><h2>${icon('lock')} Expediente cerrado</h2><p>Resultado: <b>${esc(c.resultado || '—')}</b> · Cierre: ${fecha(c.cierre)} · ${diasEntre(c.apertura, c.cierre || hoy())} días de atención.</p>
+      ${remitido ? `<h2 style="margin-top:12px">Remisión a otra institución</h2><ul class="checks">
+        <li class="${of ? 'ok' : ''}">${icon(of ? 'check_circle' : 'radio_button_unchecked')} Oficio de remisión ${of ? `· <a href="/api/documentos/${of.id}/descargar" target="_blank" rel="noopener">descargar</a>` : ''}</li>
+        <li class="${cp ? 'ok' : ''}">${icon(cp ? 'check_circle' : 'radio_button_unchecked')} Copia del expediente ${cp ? `· <a href="/api/documentos/${cp.id}/descargar" target="_blank" rel="noopener">descargar</a>` : '· <button class="btn text" data-a="copia">generar</button>'}</li>
+        <li class="${acuse ? 'ok' : ''}">${icon(acuse ? 'check_circle' : 'radio_button_unchecked')} Acuse de recibo de la institución ${acuse ? '· recibido' : `· <label class="btn text" style="margin:0;display:inline-flex">subir acuse<input type="file" hidden data-a="acuse"></label>`}</li></ul>` : ''}<div class="err" id="eP"></div></div>`;
+  }
   const ult = c.notas.find((n) => /^Observaciones de/.test(n.subject));
   const enc = (t) => `<h2>${icon('flag')} Siguiente paso: ${esc(t)}</h2>`;
   const espera = (quien) => `<div class="callout muted"><h2>${icon('hourglass_top')} ${esc(PASOS[c.proceso][f])}</h2><p class="meta">Le corresponde al ${quien}.</p></div>`;
   const si = (n, l1, l2) => `<div class="opts"><label class="opt"><input type="radio" name="${n}" value="si"><b>${l1}</b></label><label class="opt"><input type="radio" name="${n}" value="no"><b>${l2}</b></label></div>`;
   if (f === 0) {
-    const s = c.solicitante;
+    const s = c.solicitante, cert = c.documentos.find((d) => /ingreso/i.test(d.name));
     return `<div class="callout">${enc(PASOS[c.proceso][0])}
-      <p class="meta">Revisa la solicitud, los recaudos y la certificación de ingresos. Nivel de ingresos registrado: <b>${esc(s?.ingresos || 'no registrado')}</b>. Documentos consignados: <b>${c.documentos.length}</b>.</p>
+      <ul class="checks"><li class="${cert ? 'ok' : ''}">${icon(cert ? 'check_circle' : 'radio_button_unchecked')} Certificación de ingresos ${cert ? `consignada · ${esc(cert.name)}` : `· <label class="btn text" style="margin:0;display:inline-flex">subir certificación<input type="file" hidden data-a="certIngresos"></label>`}</li>
+      <li class="ok">${icon('info')} Nivel de ingresos registrado: <b>${esc(s?.ingresos || 'no registrado')}</b> · Recaudos consignados: <b>${c.documentos.length}</b></li></ul>
       ${si('atendible', 'Sí, puede ser atendida', conc ? 'No: asunto no conciliable' : 'No: remitir a otra institución')}
+      <div id="remision" hidden><label for="institucion">Institución a la que se remite *</label><select id="institucion">${opts(['Defensa Pública', 'Ministerio Público', 'Tribunales de Municipio', 'Superintendencia Nacional de Arrendamientos de Vivienda (SUNAVI)', 'Inspectoría del Trabajo', 'Consejo de Protección de Niños, Niñas y Adolescentes'], '', 'Elige…')}</select></div>
       <label for="motivo">Observación o motivo</label><textarea id="motivo" placeholder="Obligatorio si no puede ser atendida"></textarea>
-      <p class="meta">Si no puede ser atendida se genera la <b>${conc ? 'Constancia de Asunto No Conciliable' : 'Constancia de Remisión'}</b> desde la plantilla de Clio y el expediente se cierra.</p>
+      <p class="meta">Si no puede ser atendida se generan la <b>${conc ? 'Constancia de Asunto No Conciliable' : 'Constancia de Remisión'}</b> (plantilla de Clio), el <b>Oficio de remisión</b> y la <b>Copia del expediente</b> para la institución, y el expediente se cierra.</p>
       <button class="btn" data-a="elegibilidad">Confirmar</button><div class="err" id="eP"></div></div>`;
   }
-  if (f === 1 && !conc) return `<div class="callout">${enc(PASOS.asesoria[1])}<p class="meta">Agenda la cita en la pestaña Calendario si hace falta. Luego registra lo conversado.</p>
+  if (f === 1 && !conc) {
+    const cit = c.documentos.find((d) => /^Citación a entrevista/i.test(d.name)), ev = c.audiencias.find((e) => /entrevista/i.test(e.summary));
+    return `<div class="callout">${enc(PASOS.asesoria[1])}<ul class="checks">
+      <li class="${ev ? 'ok' : ''}">${icon(ev ? 'check_circle' : 'radio_button_unchecked')} Entrevista agendada ${ev ? '· ' + fechaHora(ev.start_at) : `· <a href="#/caso/${c.id}/calendario">agendar</a>`}</li>
+      <li class="${cit ? 'ok' : ''}">${icon(cit ? 'check_circle' : 'radio_button_unchecked')} Citación al solicitante ${cit ? '· generada en Documentos' : '· <button class="btn text" data-a="citaciones">generar citación</button>'}</li></ul>
       <label for="resumen">Resumen de la entrevista</label><textarea id="resumen" placeholder="Hechos relatados, documentos aportados, pretensión del solicitante"></textarea>
       <button class="btn" data-a="entrevista">Registrar entrevista y continuar</button><div class="err" id="eP"></div></div>`;
+  }
   if (f === 1 && conc) {
-    const aud = c.audiencias.length > 0, not = c.actividades.find((t) => /notific/i.test(t.name));
+    const aud = c.audiencias.length > 0, not = c.actividades.find((t) => /notific/i.test(t.name)), cits = c.documentos.filter((d) => /^Citación a audiencia/i.test(d.name));
     return `<div class="callout">${enc(PASOS.conciliacion[1])}<ul class="checks">
       <li class="${aud ? 'ok' : ''}">${icon(aud ? 'check_circle' : 'radio_button_unchecked')} Audiencia programada ${aud ? '· ' + fechaHora(c.audiencias[0].start_at) : `· <a href="#/caso/${c.id}/calendario">programar</a>`}</li>
-      <li class="${not?.status === 'complete' ? 'ok' : ''}">${icon(not?.status === 'complete' ? 'check_circle' : 'radio_button_unchecked')} Contraparte notificada ${not ? (not.status === 'complete' ? '' : '· marca la actividad como hecha') : '· <button class="btn text" data-a="crearNotif">crear la actividad «Notificar a la contraparte»</button>'}</li></ul>
+      <li class="${cits.length ? 'ok' : ''}">${icon(cits.length ? 'check_circle' : 'radio_button_unchecked')} Citaciones a la audiencia ${cits.length ? `· ${cits.length} en Documentos` : '· <button class="btn text" data-a="citaciones">generar para ambas partes</button>'}</li>
+      <li class="${not?.status === 'complete' ? 'ok' : ''}">${icon(not?.status === 'complete' ? 'check_circle' : 'radio_button_unchecked')} Contraparte notificada ${not ? (not.status === 'complete' ? '' : '· marca la actividad como hecha') : '· <button class="btn text" data-a="crearNotif">crear la actividad «Notificar a la contraparte»</button>'}</li>
+      ${confirmaciones(c)}</ul>
       <button class="btn" data-a="programacion">Continuar a la audiencia</button><div class="err" id="eP"></div></div>`;
   }
-  if (f === 2 && conc) return `<div class="callout">${enc(PASOS.conciliacion[2])}
+  if (f === 2 && conc) return `<div class="callout">${enc(PASOS.conciliacion[2])}<ul class="checks">${confirmaciones(c)}</ul>
       <label>¿Asistieron todas las partes?</label>${si('asistieron', 'Sí, asistieron', 'No comparecieron')}
       <label>¿Hubo acuerdo?</label>${si('acuerdo', 'Sí, hubo acuerdo', 'No hubo acuerdo')}
       <label for="resumen">Resumen de la audiencia y acuerdos</label><textarea id="resumen" placeholder="Obligatorio si hubo acuerdo"></textarea>
@@ -402,7 +424,7 @@ async function detalle(id, tab = 'panel') {
       <div><label for="tp">Prioridad</label><select id="tp">${opts([['normal', 'Normal'], ['high', 'Alta'], ['low', 'Baja']], 'normal')}</select></div><div><label for="tf">Fecha límite *</label><input id="tf" type="date" min="${hoy()}"></div>
       <div><label for="ta">Asignada a</label><select id="ta">${opts(EQUIPO.map((u) => [u.id, u.nombre]), c.estudiante?.id || ME.id)}</select></div></div>
       <button class="btn" data-a="tarea" style="margin-top:12px">Guardar actividad</button><div class="err" id="eT"></div></details>` : ''}</div>`;
-  const documentos = `<div class="card"><h2>Documentos<span class="actions">${abierto && esSup() ? `<select id="tpl" aria-label="Plantilla"><option value="">Generar desde plantilla…</option>${c.proceso === 'conciliacion' ? opts([['acta', 'Acta de Conciliación'], ['noAcuerdo', 'Constancia de No Acuerdo'], ['noComparecencia', 'Constancia de No Comparecencia'], ['noConciliable', 'Constancia de Asunto No Conciliable']]) : opts([['remision', 'Constancia de Remisión']])}</select>` : ''}${abierto ? `<label class="btn sec sm" style="margin:0;color:var(--texto)">${icon('upload_file')}Subir documento<input type="file" hidden data-a="subir"></label>` : ''}</span></h2>
+  const documentos = `<div class="card"><h2>Documentos<span class="actions">${abierto && esSup() ? `<select id="tpl" aria-label="Plantilla"><option value="">Generar desde plantilla…</option>${c.proceso === 'conciliacion' ? opts([['acta', 'Acta de Conciliación'], ['noAcuerdo', 'Constancia de No Acuerdo'], ['noComparecencia', 'Constancia de No Comparecencia'], ['noConciliable', 'Constancia de Asunto No Conciliable']]) : opts([['remision', 'Constancia de Remisión']])}</select>` : ''}<button class="btn sec sm" data-a="copia">${icon('content_copy')}Copia del expediente</button>${abierto ? `<label class="btn sec sm" style="margin:0;color:var(--texto)">${icon('upload_file')}Subir documento<input type="file" hidden data-a="subir"></label>` : ''}</span></h2>
     ${c.documentos.length ? `<table><thead><tr><th>Nombre</th><th>Versión</th><th>Modificado</th><th></th></tr></thead><tbody>${c.documentos.map((d) => `<tr><td class="wrap">${icon('description')} ${esc(d.name)}</td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fecha((d.updated_at || '').slice(0, 10))}</td>
       <td style="text-align:right"><button class="btn text" data-a="versiones" data-id="${d.id}">Historial</button><a class="btn text" href="/api/documentos/${d.id}/descargar" target="_blank" rel="noopener">Descargar</a>${abierto ? `<label class="btn text" style="margin:0;display:inline-flex">Nueva versión<input type="file" hidden data-a="version" data-id="${d.id}"></label>` : ''}</td></tr><tr class="vers" id="v${d.id}" hidden><td colspan="4"></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin documentos.</div>'}<div class="err" id="eD"></div></div>`;
   const notas = `<div class="card"><h2>Notas y análisis</h2>${abierto ? `<details class="form"><summary>${icon('add')}Nueva nota</summary><label for="nt">Título</label><input id="nt" maxlength="120"><label for="nx">Nota</label><textarea id="nx"></textarea><button class="btn" data-a="nota" style="margin-top:10px">Guardar nota</button><div class="err" id="eN"></div></details>` : ''}
@@ -441,7 +463,10 @@ async function detalle(id, tab = 'panel') {
   main.onclick = async (ev) => {
     const b = ev.target.closest('[data-a]'); if (!b || b.type === 'file' || b.type === 'checkbox') return;
     const a = b.dataset.a;
-    if (a === 'elegibilidad') { const at = radio('atendible'); if (at === undefined) return showErr($('#eP'), 'Indica si puede ser atendida'); paso(b, { accion: a, atendible: at, motivo: val('motivo') }); }
+    if (a === 'elegibilidad') { const at = radio('atendible'); if (at === undefined) return showErr($('#eP'), 'Indica si puede ser atendida'); paso(b, { accion: a, atendible: at, motivo: val('motivo'), institucion: val('institucion') }); }
+    if (a === 'confirmar') paso(b, { accion: 'confirmar', parte: b.dataset.parte });
+    if (a === 'citaciones') act(b, $('#eP'), async () => { const r = await api(`/casos/${id}/citaciones`, { method: 'POST' }); reload(r.mensaje); });
+    if (a === 'copia') act(b, $('#eP') || $('#eD'), async () => { await api(`/casos/${id}/copia`, { method: 'POST' }); reload('Copia del expediente generada en Documentos'); });
     if (a === 'entrevista') paso(b, { accion: a, resumen: val('resumen') });
     if (a === 'programacion') paso(b, { accion: a });
     if (a === 'audiencia') { const as = radio('asistieron'); if (as === undefined) return showErr($('#eP'), 'Indica si asistieron todas las partes'); const ac = radio('acuerdo'); if (as && ac === undefined) return showErr($('#eP'), 'Indica si hubo acuerdo'); paso(b, { accion: 'audiencia', asistieron: as, acuerdo: as ? ac : undefined, resumen: val('resumen') }); return; }
@@ -462,6 +487,13 @@ async function detalle(id, tab = 'panel') {
   };
   main.onchange = (ev) => {
     const el = ev.target;
+    if (el.name === 'atendible') { const r = $('#remision'); if (r) r.hidden = el.value === 'si'; return; }
+    if ((el.dataset.a === 'certIngresos' || el.dataset.a === 'acuse') && el.files[0]) {
+      const fd = new FormData(); fd.append('archivo', el.files[0]);
+      if (el.dataset.a === 'certIngresos') fd.append('prefijo', 'ingresos');
+      act(null, $('#eP'), async () => { await api(el.dataset.a === 'acuse' ? `/casos/${id}/acuse` : `/casos/${id}/documentos`, { method: 'POST', form: fd }); reload(el.dataset.a === 'acuse' ? 'Acuse de recibo registrado' : 'Certificación de ingresos consignada'); });
+      return;
+    }
     if (el.dataset.a === 'estadoTarea') { act(null, null, async () => { await api(`/actividades/${el.dataset.id}/estado`, { method: 'POST', body: { completa: el.checked } }); reload(el.checked ? 'Actividad completada' : 'Actividad reabierta'); }); return; }
     if (el.id === 'tpl' && el.value) { const p = el.value; el.disabled = true; $('#eD').innerHTML = '<span class="meta">Generando en Clio…</span>'; api(`/casos/${id}/generar`, { method: 'POST', body: { plantilla: p } }).then(() => reload('Documento generado desde la plantilla')).catch((e) => { el.disabled = false; showErr($('#eD'), e); }); return; }
     if (el.type !== 'file' || !el.files[0]) return;
@@ -547,5 +579,30 @@ async function indicadores() {
   $('#ap').onclick = (ev) => act(ev.currentTarget, null, () => cargar(val('desde'), val('hasta')));
   await cargar(ini, hoy());
 }
+
+// ---------- Universidad (Escuela de Derecho): nómina, constancia de horas, informe ----------
+async function universidad() {
+  const nomina = await api('/universidad');
+  const tabla = (rol, titulo) => { const l = nomina.filter((u) => u.rol === rol); return `<div class="card"><h2>${titulo}</h2>${l.length ? `<table><thead><tr><th>Nombre</th><th>Expedientes abiertos</th><th>Cerrados</th><th>Actividades completadas</th></tr></thead><tbody>${l.map((u) => `<tr><td><span class="avatar sm">${esc(iniciales(u.nombre))}</span> ${esc(u.nombre)}</td><td>${u.abiertos}</td><td>${u.cerrados}</td><td>${u.actividades}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin registros.</div>'}</div>`; };
+  main.innerHTML = `<div class="page"><div class="head"><div><h1>Universidad · Escuela de Derecho</h1><div class="sub">La nómina de estudiantes y profesores viene de los usuarios y grupos de Clio.</div></div></div>
+    <div class="cols" style="grid-template-columns:1fr 1fr">${tabla('estudiante', 'Nómina de estudiantes inscritos')}${tabla('profesor', 'Nómina de profesores asesores')}</div>
+    <div class="cols" style="grid-template-columns:1fr 1fr;margin-top:14px"><div class="card"><h2>Constancia de horas de práctica</h2>
+      <div class="grid2"><div class="full"><label for="ue">Estudiante *</label><select id="ue">${opts(estudiantes().map((u) => [u.id, u.nombre]), '', 'Elige…')}</select></div>
+      <div><label for="ud">Desde *</label><input id="ud" type="date" value="${hoy().slice(0, 4)}-01-01"></div><div><label for="uh">Hasta *</label><input id="uh" type="date" value="${hoy()}"></div>
+      <div><label for="uhrs">Horas certificadas *</label><input id="uhrs" type="number" min="1" max="2000"></div></div>
+      <p class="meta">Incluye los expedientes atendidos y las actividades completadas en el período, tomados de Clio.</p>
+      <button class="btn" id="gConst">${icon('download')}Generar constancia (Word)</button><div class="err" id="eU"></div></div>
+    <div class="card"><h2>Informe estadístico de gestión</h2><p class="meta">Tiempo promedio de atención por área y por profesor, resultados y lista de expedientes cerrados del período.</p>
+      <div class="actions" style="margin-top:12px"><a class="btn sec" href="#/indicadores">${icon('monitoring')}Ver indicadores</a><a class="btn sec" href="/api/indicadores.csv?desde=${hoy().slice(0, 4)}-01-01&hasta=${hoy()}">${icon('download')}Descargar informe (CSV)</a></div>
+      <p class="meta" style="margin-top:14px">Fuera del alcance de esta versión: calificaciones de los estudiantes y calendario del período académico (no forman parte de los requerimientos RF-01 a RF-12).</p></div></div></div>`;
+  $('#gConst').onclick = (ev) => act(ev.currentTarget, $('#eU'), async () => {
+    const r = await fetch('/api/universidad/constancia', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ estudianteId: val('ue'), desde: val('ud'), hasta: val('uh'), horas: val('uhrs') }) });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || 'No se pudo generar');
+    const url = URL.createObjectURL(await r.blob()); const a = document.createElement('a');
+    a.href = url; a.download = `Constancia de horas de practica - ${$('#ue').selectedOptions[0].text}.docx`; a.click(); URL.revokeObjectURL(url);
+    toast('Constancia generada');
+  });
+}
+
 
 render();
