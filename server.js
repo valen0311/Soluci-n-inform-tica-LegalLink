@@ -387,7 +387,7 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
   if (!puedeVer(u, caso)) throw bad('Este expediente no está asignado a ti');
   if (caso.estado !== 'Open') throw bad('El expediente ya está cerrado');
   const f = caso.faseActual, conc = caso.proceso === 'conciliacion', id = raw.id;
-  const docs = () => clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id' } });
+  const docs = () => clio.call(req.s, 'GET', 'documents', { query: { matter_id: id, fields: 'id,name' } });
   let msg;
 
   if (d.accion === 'elegibilidad' && f === 0) {
@@ -443,7 +443,7 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
     await nota(req.s, id, 'Decisión de redacción', d.redacta ? 'Se redactará el documento legal respectivo.' : 'Se redactará la asesoría para el solicitante.');
     await moverFase(req.s, raw, 3); msg = 'Análisis jurídico completado';
   } else if (d.accion === 'enviarRevision' && f === 3) {
-    if (!(await docs()).length) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
+    if (!(await docs()).some((x) => !/certificaci[oó]n de ingresos|citaci[oó]n|acuse|oficio|copia del expediente/i.test(x.name))) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
     await moverFase(req.s, raw, 4); msg = 'Enviado a revisión del profesor';
   } else if (d.accion === 'revision' && f === 4) {
     if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor revisa y aprueba');

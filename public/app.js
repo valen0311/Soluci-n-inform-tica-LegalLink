@@ -35,7 +35,9 @@ async function act(btn, errEl, fn) {
 // Cambiar de usuario: además de salir del portal, cierra la sesión de Clio en una ventana breve,
 // para que al volver a entrar Clio pida el correo y la contraseña de la otra persona
 function salirDeClio(destino) {
+  if (window.MODO_DEMO || (typeof ME !== 'undefined' && ME?.mock)) { location.href = destino; return; }
   const w = window.open('https://app.clio.com/logout', 'clio_logout', 'width=520,height=640');
+  if (!w) { toast('El navegador bloqueó la ventana de Clio: permite ventanas emergentes para este sitio y vuelve a intentar'); return; }
   toast('Cerrando la sesión de Clio…');
   setTimeout(() => { try { w && w.close(); } catch {} location.href = destino; }, 2500);
 }
@@ -141,6 +143,7 @@ function login() {
     <p style="font-size:13px"><a href="/auth/login" data-salir="/auth/login">¿Entra otra persona? Iniciar sesión con otra cuenta de Clio</a></p>
     <p style="font-size:13px" id="dev"></p></div></main>`;
   fetch('/estado').then((r) => r.json()).then((e) => {
+    window.MODO_DEMO = !!e.mock;
     if (e.mock) $('#dev').innerHTML = 'Modo de desarrollo · entrar como: ' + ['estudiante', 'profesor', 'coordinador'].map((r) => `<a href="/auth/login?como=${r}">${r}</a>`).join(' · ');
   }).catch(() => {});
 }
