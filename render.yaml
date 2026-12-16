@@ -15,6 +15,8 @@ services:
       - key: CLIO_CLIENT_SECRET
         sync: false
       - key: CLIO_REDIRECT_URI
-        sync: false
+        value: https://legallink-tepuy.onrender.com/auth/callback
+      - key: PUBLIC_URL
+        value: https://legallink-tepuy.onrender.com
       - key: SESSION_SECRET
         generateValue: true

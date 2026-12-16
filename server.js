@@ -31,6 +31,53 @@ app.use((req, res, next) => {
   if (!MOCK && /^localhost(:\d+)?$/.test(req.headers.host || '')) return res.redirect(`http://127.0.0.1:${PORT}${req.originalUrl}`);
   next();
 });
+// ---------- Webhooks de Clio (avisos en tiempo real; requieren dirección pública https) ----------
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/$/, '');
+const hookSecrets = new Map();   // id del webhook → secreto compartido
+const avisos = [];               // últimos avisos recibidos (en memoria)
+let avisoSeq = 0;
+function textoAviso(modelo, evento, d) {
+  const n = d.display_number || d.matter?.display_number || '';
+  if (modelo === 'matter') return evento === 'created' ? `Nuevo expediente ${n}` : d.status === 'Closed' ? `${n} fue cerrado` : `${n} se actualizó${d.matter_stage?.name ? ` · fase «${d.matter_stage.name.replace(/^\d\.\s*/, '')}»` : ''}`;
+  if (modelo === 'task') return `${n}: actividad «${d.name || ''}» ${d.status === 'complete' ? 'completada' : evento === 'created' ? 'creada' : 'actualizada'}`;
+  if (modelo === 'document') return `${n}: documento «${d.name || ''}» ${evento === 'created' ? 'agregado' : 'actualizado'}`;
+  return `${modelo} ${evento}`;
+}
+app.post('/webhooks/clio/:modelo', express.raw({ type: '*/*', limit: '1mb' }), (req, res) => {
+  const secreto = req.get('X-Hook-Secret');
+  if (secreto) { // activación: se devuelve el mismo secreto
+    hookSecrets.set('modelo:' + req.params.modelo, secreto);
+    res.set('X-Hook-Secret', secreto); return res.sendStatus(200);
+  }
+  const firma = req.get('X-Hook-Signature'), clave = hookSecrets.get('modelo:' + req.params.modelo);
+  const verificado = !!(clave && firma && crypto.createHmac('sha256', clave).update(req.body).digest('hex') === firma);
+  if (clave && firma && !verificado) return res.sendStatus(401);
+  let body = {}; try { body = JSON.parse(req.body.toString('utf8') || '{}'); } catch {}
+  const d = body.data || {}, evento = body.meta?.event || body.event || 'updated';
+  avisos.unshift({ id: ++avisoSeq, t: new Date().toISOString(), modelo: req.params.modelo, evento, matterId: d.matter?.id || (req.params.modelo === 'matter' ? d.id : null), texto: textoAviso(req.params.modelo, evento, d), verificado });
+  avisos.length = Math.min(avisos.length, 50);
+  res.sendStatus(200);
+});
+async function registrarWebhooks(s) {
+  if (!PUBLIC_URL.startsWith('https://')) throw Object.assign(new Error('Los webhooks necesitan la dirección pública https del portal (PUBLIC_URL)'), { status: 400 });
+  const existentes = await clio.call(s, 'GET', 'webhooks', { query: { fields: 'id,url' } }).catch(() => []);
+  for (const w of existentes) if ((w.url || '').startsWith(PUBLIC_URL)) await clio.call(s, 'DELETE', `webhooks/${w.id}`).catch(() => {});
+  const vence = new Date(Date.now() + 30 * 86400000).toISOString();
+  const defs = [
+    ['matter', ['created', 'updated', 'matter_closed'], 'id,display_number,status,matter_stage{name}'],
+    ['task', ['created', 'updated'], 'id,name,status,matter{id,display_number}'],
+    ['document', ['created', 'updated'], 'id,name,matter{id,display_number}'],
+  ];
+  const creados = [];
+  for (const [model, events, fields] of defs) {
+    const w = await clio.call(s, 'POST', 'webhooks', { query: { fields: 'id,status' }, body: { url: `${PUBLIC_URL}/webhooks/clio/${model}`, model, events, fields, expires_at: vence } });
+    creados.push({ model, ...w });
+  }
+  console.log('Webhooks registrados en Clio:', creados.map((w) => `${w.model} (${w.status})`).join(', '));
+  return creados;
+}
+let webhooksListos = false;
+
 app.use(express.json({ limit: '2mb' }));
 
 // ---------- Sesiones (en memoria; cookie firmada y httpOnly) ----------
@@ -78,6 +125,7 @@ async function loadProfile(s) {
   const u = (await usuarios(s)).find((x) => x.id === me.id) || { id: me.id, nombre: me.name, rol: 'estudiante' };
   s.user = u;
   if (u.rol !== 'estudiante') sincronizarPlantillas(s).catch((e) => console.warn('Plantillas:', e.message));
+  if (u.rol !== 'estudiante' && !MOCK && PUBLIC_URL && !webhooksListos) { webhooksListos = true; registrarWebhooks(s).catch((e) => { webhooksListos = false; console.warn('Webhooks:', e.message); }); }
 }
 
 // Sube a Clio las plantillas de /plantillas que aún no existan (salidas de los procesos)
@@ -242,6 +290,8 @@ api.get('/me', wrap(async (req, res) => {
   res.json({ ...req.s.user, abu: C.ABU_URL, mock: MOCK, opciones: { materia: Object.keys(C.OPCIONES.materia), sede: Object.keys(C.OPCIONES.sede), ingresos: Object.keys(C.OPCIONES.ingresos) }, resultadosPorArea: C.RESULTADOS_POR_AREA, areas: C.AREAS });
 }));
 api.get('/usuarios', wrap(async (req, res) => res.json(await usuarios(req.s))));
+api.get('/avisos', wrap(async (req, res) => res.json({ activos: !!PUBLIC_URL && !MOCK, avisos: avisos.filter((a) => a.id > Number(req.query.desde || 0)) })));
+api.post('/webhooks/registrar', supervisor, wrap(async (req, res) => { const w = await registrarWebhooks(req.s); webhooksListos = true; res.json(w); }));
 
 // ---------- Expedientes ----------
 api.get('/casos', wrap(async (req, res) => {

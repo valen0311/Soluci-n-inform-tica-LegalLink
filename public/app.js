@@ -650,4 +650,27 @@ async function documentosGeneral() {
   pintar();
 }
 
+// ---------- Avisos en tiempo real desde Clio (webhooks) ----------
+let AVISOS = [], ultimoAviso = 0, sinLeer = 0, avisosActivos = false;
+async function revisarAvisos() {
+  if (!ME) return;
+  try {
+    const r = await api('/avisos?desde=' + ultimoAviso); avisosActivos = r.activos;
+    if (r.avisos.length) {
+      if (ultimoAviso) { sinLeer += r.avisos.length; toast('Clio: ' + r.avisos[0].texto); }
+      AVISOS = [...r.avisos, ...AVISOS].slice(0, 30); ultimoAviso = AVISOS[0].id;
+    }
+    $('#badge').hidden = !sinLeer; $('#badge').textContent = sinLeer;
+  } catch {}
+}
+setInterval(revisarAvisos, 15000);
+document.addEventListener('click', (ev) => {
+  const p = $('#panelAvisos');
+  if (ev.target.closest('#campana')) {
+    p.hidden = !p.hidden; $('#campana').setAttribute('aria-expanded', !p.hidden); sinLeer = 0; $('#badge').hidden = true;
+    p.innerHTML = `<h3>Avisos de Clio</h3>${AVISOS.length ? `<ul class="list">${AVISOS.map((a) => `<li>${icon(a.modelo === 'document' ? 'description' : a.modelo === 'task' ? 'checklist' : 'work')}<div class="t">${a.matterId ? `<a href="#/caso/${a.matterId}">${esc(a.texto)}</a>` : esc(a.texto)}<small>${fechaHora(a.t)}${a.verificado ? ' · firma verificada' : ''}</small></div></li>`).join('')}</ul>` : `<p class="meta">${avisosActivos ? 'Sin avisos todavía. Cuando algo cambie en Clio aparecerá aquí.' : 'Los avisos en tiempo real se activan cuando el portal está publicado (webhooks de Clio).'}</p>`}`;
+  } else if (!ev.target.closest('#panelAvisos')) p.hidden = true;
+});
+setTimeout(revisarAvisos, 1500);
+
 render();
