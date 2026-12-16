@@ -9,6 +9,8 @@ const U = {
   adriangel: { id: 359827718, name: 'Adriangel Chaparro', subscription_type: 'Attorney', roles: [], enabled: true },
 };
 const GRUPOS = { [U.adriangel.id]: ['Profesores'], [U.diego.id]: ['Estudiantes'], [U.valentina.id]: [] };
+// Segunda profesora solo para pruebas automáticas (MOCK_PROF2=1): comprueba que cada profesor revise solo lo suyo
+if (process.env.MOCK_PROF2) { U.marta = { id: 359827799, name: 'Marta Rangel', subscription_type: 'Attorney', roles: [], enabled: true }; GRUPOS[U.marta.id] = ['Profesores']; }
 const STAGES = {
   [C.AREAS.asesoria]: ['1. Recepción y elegibilidad', '2. Entrevista inicial', '3. Investigación y análisis', '4. Redacción', '5. Revisión del profesor', '6. Entrega y cierre'].map((n, i) => ({ id: 2521463 + i * 15, name: n, order: i })),
   [C.AREAS.conciliacion]: ['1. Recepción y verificación', '2. Programación y notificación', '3. Audiencia de conciliación', '4. Redacción del acta', '5. Revisión del profesor', '6. Archivo y cierre'].map((n, i) => ({ id: 2521568 + i * 15, name: n, order: i })),

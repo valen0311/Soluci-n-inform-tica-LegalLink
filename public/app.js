@@ -74,7 +74,9 @@ const PASOS = {
   conciliacion: ['Verificar la solicitud: ¿puede ser atendida?', 'Programar la audiencia y notificar a la contraparte', 'Realizar la audiencia de conciliación', 'Completar el acta de conciliación', 'Revisar y aprobar el acta (profesor)', 'Archivar y cerrar el expediente (profesor)'],
 };
 const turnoDe = (c) => (c.estado !== 'Open' ? null : c.faseActual >= 4 ? 'profesor' : 'estudiante');
-const meToca = (c) => c.estado === 'Open' && (ME.rol === 'coordinador' ? c.faseActual === 0 || c.faseActual >= 4 : turnoDe(c) === ME.rol);
+// El profesor solo ve en «Requieren tu acción» los expedientes que tiene asignados
+const esMiProfesor = (c) => ME.rol === 'coordinador' || (ME.rol === 'profesor' && c.profesor?.id === ME.id);
+const meToca = (c) => c.estado === 'Open' && (ME.rol === 'coordinador' ? c.faseActual === 0 || c.faseActual >= 4 : turnoDe(c) === ME.rol && (ME.rol !== 'profesor' || esMiProfesor(c)));
 
 // ---------- Enrutador ----------
 const routes = [
@@ -442,8 +444,9 @@ function panelPaso(c) {
       <div class="actions"><a class="btn sec" href="#/caso/${c.id}/documentos">${icon('upload_file')}Ir a Documentos (${c.documentos.length})</a><a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Abu</a>
       <button class="btn" data-a="enviarRevision">Enviar a revisión del profesor</button></div><div class="err" id="eP"></div></div>`;
   }
+  const asignado = `profesor asesor asignado${c.profesor?.name ? ' (' + c.profesor.name + ')' : ''}`;
   if (f === 4) {
-    if (!sup) return espera('profesor asesor');
+    if (!sup || !esMiProfesor(c)) return espera(asignado);
     const doc = [...c.documentos].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))[0];
     return `<div class="callout">${enc(PASOS[c.proceso][4])}<p class="meta">Última versión: ${doc ? `<a href="/api/documentos/${doc.id}/descargar" target="_blank" rel="noopener">${esc(doc.name)}</a> (v${doc.latest_document_version?.version_number || 1})` : 'sin documentos'}.</p>
       <label for="rev">Comentario para el estudiante</label><textarea id="rev" placeholder="Obligatorio si pides correcciones"></textarea>
@@ -451,7 +454,7 @@ function panelPaso(c) {
   }
   if (f === 5) {
     const firma = c.notas.find((n) => /^Aprobado y firmado/.test(n.subject));
-    if (!sup) return `<div class="callout muted"><h2>${icon('verified')} Firmado${firma ? ' · ' + esc(firma.subject.replace('Aprobado y firmado por ', '')) : ''}</h2><p class="meta">${esc(PASOS[c.proceso][5])}: le corresponde al profesor asesor.</p></div>`;
+    if (!sup || !esMiProfesor(c)) return `<div class="callout muted"><h2>${icon('verified')} Firmado${firma ? ' · ' + esc(firma.subject.replace('Aprobado y firmado por ', '')) : ''}</h2><p class="meta">${esc(PASOS[c.proceso][5])}: le corresponde al profesor asesor.</p></div>`;
     return `<div class="callout">${enc(PASOS[c.proceso][5])}${firma ? `<p class="meta">${icon('verified')} Estado: <b>Firmado</b> por ${esc(firma.subject.replace('Aprobado y firmado por ', ''))} · ${fechaHora(firma.created_at)}</p>` : ''}
       <label for="res">Resultado del caso *</label><select id="res">${opts(ME.resultadosPorArea[c.areaId], conc ? 'Conciliación exitosa (acta)' : '', 'Elige el resultado…')}</select>
       ${conc ? '' : `<label>Forma de entrega *</label>${si('entrega', 'Escrita', 'Verbal')}`}
@@ -494,7 +497,7 @@ async function detalle(id, tab = 'panel') {
       <button class="btn" data-a="programar" style="margin-top:12px">Programar en el calendario de la clínica</button><div class="err" id="eAu"></div></details>` : ''}</div>`;
   const contactosTab = `<div class="cols" style="grid-template-columns:1fr 1fr"><div class="card"><h2>Solicitante</h2>${persona(s, 'Cliente')}<dl style="margin-top:12px"><div><dt>Teléfono</dt><dd>${esc(s.telefono || '—')}</dd></div><div><dt>Correo</dt><dd>${esc(s.correo || '—')}</dd></div><div><dt>Dirección</dt><dd>${esc([s.direccion, s.ciudad].filter(Boolean).join(', ') || '—')}</dd></div><div><dt>Nivel de ingresos</dt><dd>${esc(s.ingresos || '—')}</dd></div></dl></div>
     <div class="card"><h2>Contactos relacionados</h2>${c.contrapartes.length ? c.contrapartes.map((p) => persona(p, 'Contraparte')).join('') : '<div class="meta">Sin contraparte (asesoría).</div>'}</div></div>`;
-  const detalles = `<div class="card"><h2>Detalles${esSup() && abierto ? `<a class="btn text" href="#/caso/${c.id}/editar">${icon('edit')}Editar</a>` : ''}</h2><dl>
+  const detalles = `<div class="card"><h2>Detalles${esMiProfesor(c) && abierto ? `<a class="btn text" href="#/caso/${c.id}/editar">${icon('edit')}Editar</a>` : ''}</h2><dl>
       <div><dt>Profesor asesor</dt><dd>${esc(c.profesor?.name || '—')}</dd></div><div><dt>Estudiante responsable</dt><dd>${esc(c.estudiante?.name || 'Sin asignar')}</dd></div>
       <div><dt>Área</dt><dd>${esc(c.area)}</dd></div><div><dt>Materia</dt><dd>${esc(c.materia || '—')}</dd></div>
       <div><dt>Sede</dt><dd>${esc(c.sede || '—')}</dd></div><div><dt>Apertura</dt><dd>${fecha(c.apertura)}</dd></div>
@@ -518,7 +521,7 @@ async function detalle(id, tab = 'panel') {
     })(),
   };
   main.innerHTML = `<div class="page"><div class="mhead"><h1 class="num">${esc(c.numero)}</h1><span class="pill ${abierto ? '' : 'cerrado'}">${abierto ? 'Abierto' : 'Cerrado'}</span><span class="stagechip">${esc(c.fases[f] || '')}</span>${abierto && f === 5 ? `<span class="pill">${icon('verified')} Firmado</span>` : ''}
-      <span class="sp"></span>${abierto ? `<a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Investigar con Abu</a>` : ''}${esSup() && abierto ? `<a class="btn" href="#/caso/${c.id}/editar">Editar expediente</a>` : ''}</div>
+      <span class="sp"></span>${abierto ? `<a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Investigar con Abu</a>` : ''}${esMiProfesor(c) && abierto ? `<a class="btn" href="#/caso/${c.id}/editar">Editar expediente</a>` : ''}</div>
     <div class="sub">${esc(c.descripcion)}</div>
     <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/caso/${id}/${k}" aria-selected="${k === tab}">${t}</a>`).join('')}</div>
     ${vistas[tab] || vistas.panel}</div>`;

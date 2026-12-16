@@ -167,8 +167,8 @@ async function generarDocumento(s, matterId, clave, nombre, formato = 'pdf') {
 // ---------- Inicio de sesión con Clio (OAuth 2.0) ----------
 app.get('/auth/login', async (req, res) => {
   if (MOCK) {
-    const who = { estudiante: 'diego', profesor: 'adriangel', coordinador: 'valentina' }[req.query.como] || 'diego';
-    req.s.tokens = {}; req.s.mockUser = clio.users[who];
+    const who = { estudiante: 'diego', profesor: 'adriangel', coordinador: 'valentina', profesor2: 'marta' }[req.query.como] || 'diego';
+    req.s.tokens = {}; req.s.mockUser = clio.users[who] || clio.users.diego;
     await loadProfile(req.s); return res.redirect('/');
   }
   req.s.state = crypto.randomBytes(16).toString('hex');
@@ -234,6 +234,9 @@ const valorCampo = (lista, campoId, valor) => { const a = cfv(lista, campoId); r
 async function cerrar(s, raw, resultado) {
   await clio.call(s, 'PATCH', `matters/${raw.id}`, { body: { status: 'Closed', close_date: hoy(), custom_field_values: [valorCampo(raw.custom_field_values, C.CAMPOS.resultado, C.OPCIONES.resultado[resultado])] } });
 }
+// Revisar, firmar, cerrar o editar un expediente: la coordinación, o el profesor asesor ASIGNADO a ese expediente
+const esSuProfesor = (u, caso) => u.rol === 'coordinador' || (u.rol === 'profesor' && caso.profesor?.id === u.id);
+const noAsignado = (caso) => bad(`Este expediente está asignado al profesor ${caso.profesor?.name || 'asesor'}: solo él o la coordinación pueden hacerlo`);
 const puedeVer = (u, caso) => u.rol !== 'estudiante' || caso.estudiante?.id === u.id;
 
 // ---------- Contactos (personas: solicitantes y contrapartes) ----------
@@ -368,7 +371,8 @@ api.post('/casos', wrap(async (req, res) => {
 // RF-07: editar expediente
 api.patch('/casos/:id', supervisor, wrap(async (req, res) => {
   const d = req.body;
-  const { raw } = await getMatter(req.s, req.params.id);
+  const { raw, caso } = await getMatter(req.s, req.params.id);
+  if (!esSuProfesor(req.s.user, caso)) throw noAsignado(caso);
   const body = {};
   if (d.descripcion !== undefined) { if (txt(d.descripcion).length < 15) throw bad('La descripción es muy corta'); body.description = txt(d.descripcion); }
   if (d.apertura) body.open_date = d.apertura;
@@ -455,12 +459,12 @@ api.post('/casos/:id/paso', wrap(async (req, res) => {
     if (!ds.some(valido)) throw bad(conc ? 'Sube la versión final del acta antes de enviarla a revisión' : 'Sube el borrador antes de enviarlo a revisión');
     await moverFase(req.s, raw, 4); msg = 'Enviado a revisión del profesor';
   } else if (d.accion === 'revision' && f === 4) {
-    if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor revisa y aprueba');
+    if (!esSuProfesor(u, caso)) throw (u.rol === 'profesor' ? noAsignado(caso) : bad('Solo el profesor asesor revisa y aprueba'));
     if (d.decision === 'aprobar') { await moverFase(req.s, raw, 5); await nota(req.s, id, `Aprobado y firmado por ${u.nombre}`, txt(d.comentario) || 'Hallazgos aprobados sin observaciones.'); msg = 'Aprobado y firmado'; }
     else if (d.decision === 'observar') { if (!txt(d.comentario)) throw bad('Escribe qué debe corregir el estudiante'); await moverFase(req.s, raw, 3); await nota(req.s, id, `Observaciones de ${u.nombre}`, txt(d.comentario)); msg = 'Correcciones enviadas al estudiante'; }
     else throw bad('Decisión no válida');
   } else if (d.accion === 'cerrar' && f === 5) {
-    if (u.rol !== 'profesor' && u.rol !== 'coordinador') throw bad('Solo el profesor cierra el expediente');
+    if (!esSuProfesor(u, caso)) throw (u.rol === 'profesor' ? noAsignado(caso) : bad('Solo el profesor asesor cierra el expediente'));
     if (!C.RESULTADOS_POR_AREA[caso.areaId].includes(d.resultado)) throw bad('Elige un resultado válido para esta área');
     if (!conc && !['verbal', 'escrita'].includes(d.entrega)) throw bad('Indica si la asesoría se entregó de forma verbal o escrita');
     await nota(req.s, id, conc ? 'Archivo del expediente' : 'Entrega de la asesoría', conc ? `Acta firmada y archivada. Resultado: ${d.resultado}.` : `Asesoría entregada de forma ${d.entrega}. Resultado: ${d.resultado}.`);
