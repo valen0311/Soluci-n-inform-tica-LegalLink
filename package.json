@@ -4,8 +4,8 @@
   "description": "LegalLink: portal unificado para clínicas jurídicas (Clio Manage + Abu). Tepuy Software.",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js",
-    "dev": "node server.js --demo"
+    "start": "node --dns-result-order=ipv4first server.js",
+    "dev": "node --dns-result-order=ipv4first server.js --demo"
   },
   "engines": {
     "node": ">=18"

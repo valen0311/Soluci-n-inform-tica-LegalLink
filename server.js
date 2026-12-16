@@ -93,7 +93,7 @@ app.get('/auth/logout', (req, res) => { sessions.delete(req.sid); res.redirect('
 const api = express.Router();
 api.use((req, res, next) => (req.s.user ? next() : res.status(401).json({ error: 'Inicia sesión con Clio' })));
 const soloProfesor = (req, res, next) => (req.s.user.rol !== 'estudiante' ? next() : res.status(403).json({ error: 'Solo el profesor puede hacer esto' }));
-const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error(e); res.status(e.status && e.status < 500 ? 400 : 500).json({ error: e.message }); });
+const wrap = (fn) => (req, res) => fn(req, res).catch((e) => { console.error(e.message); res.status(e.status && e.status < 500 ? 400 : e.status === 503 ? 503 : 500).json({ error: e.message }); });
 const bad = (msg) => Object.assign(new Error(msg), { status: 400 });
 const hoy = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Caracas' });
 

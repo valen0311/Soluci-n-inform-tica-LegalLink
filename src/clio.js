@@ -3,6 +3,19 @@
 // llamadas pasan por este servidor, que agrega el token OAuth del usuario.
 const { CLIO_BASE } = require('./config');
 
+// Reintenta si la red corta la conexión (ECONNRESET, timeouts): común con internet inestable
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchR(url, opts, intentos = 4) {
+  for (let i = 1; ; i++) {
+    try { return await fetch(url, { ...opts, signal: AbortSignal.timeout(20000) }); }
+    catch (e) {
+      if (i >= intentos) throw new ClioError(503, 'No hay conexión con Clio. Revisa el internet e intenta de nuevo.');
+      console.warn(`Conexión con Clio interrumpida (intento ${i}), reintentando…`);
+      await espera(600 * i);
+    }
+  }
+}
+
 class ClioError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -18,7 +31,7 @@ function authorizeUrl(state) {
 }
 
 async function tokenRequest(params) {
-  const r = await fetch(`${CLIO_BASE}/oauth/token`, {
+  const r = await fetchR(`${CLIO_BASE}/oauth/token`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -41,7 +54,7 @@ async function call(sess, method, path, { query, body } = {}) {
     sess.tokens = await refreshToken(sess.tokens.refresh);
   }
   const qs = query ? '?' + new URLSearchParams(query) : '';
-  const r = await fetch(`${CLIO_BASE}/api/v4/${path}.json${qs}`, {
+  const r = await fetchR(`${CLIO_BASE}/api/v4/${path}.json${qs}`, {
     method,
     headers: { Authorization: `Bearer ${sess.tokens.access}`, 'Content-Type': 'application/json' },
     body: body ? JSON.stringify({ data: body }) : undefined,
@@ -64,7 +77,7 @@ async function uploadDocument(sess, { matterId, documentId, name, buffer, conten
   const headers = {};
   for (const h of v.put_headers) headers[h.name] = h.value;
   if (contentType && !headers['Content-Type']) headers['Content-Type'] = contentType;
-  const put = await fetch(v.put_url, { method: 'PUT', headers, body: buffer });
+  const put = await fetchR(v.put_url, { method: 'PUT', headers, body: buffer });
   if (!put.ok) throw new ClioError(put.status, 'No se pudo subir el archivo a Clio');
   return call(sess, 'PATCH', `documents/${doc.id}`, {
     query: { fields: 'id,name,latest_document_version{version_number}' },
@@ -73,7 +86,7 @@ async function uploadDocument(sess, { matterId, documentId, name, buffer, conten
 }
 
 async function downloadUrl(sess, documentId) {
-  const r = await fetch(`${CLIO_BASE}/api/v4/documents/${documentId}/download`, {
+  const r = await fetchR(`${CLIO_BASE}/api/v4/documents/${documentId}/download`, {
     headers: { Authorization: `Bearer ${sess.tokens.access}` },
     redirect: 'manual',
   });
