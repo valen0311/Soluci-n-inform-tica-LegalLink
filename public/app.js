@@ -95,7 +95,7 @@ async function inicio() {
   const pintar = () => {
     const v = vistas.find((x) => x[0] === sel);
     main.innerHTML = `<div class="page">${ME.mock ? `<div class="banner">${icon('info')}Modo de desarrollo: datos de ejemplo, sin conexión a Clio.</div>` : ''}
-      <div class="head"><div><h1>${esProfesor() ? 'Bandeja del profesor' : 'Mis casos'}</h1><div class="sub">${esProfesor() ? (pend ? `Tienes ${pend} borrador${pend > 1 ? 'es' : ''} esperando tu revisión.` : 'No hay borradores esperando revisión.') : `Hola, ${esc(ME.nombre.split(' ')[0])}. Estos son los expedientes que tienes asignados.`}</div></div>
+      <div class="head"><div><h1>${ME.rol === 'coordinador' ? 'Bandeja de coordinación' : esProfesor() ? 'Bandeja del profesor' : 'Mis casos'}</h1><div class="sub">${esProfesor() ? (pend ? `Tienes ${pend} borrador${pend > 1 ? 'es' : ''} esperando tu revisión.` : 'No hay borradores esperando revisión.') : `Hola, ${esc(ME.nombre.split(' ')[0])}. Estos son los expedientes que tienes asignados.`}</div></div>
       <a class="btn" href="#/nuevo">Registrar solicitante</a></div>
       <div class="tablebox"><div class="toolbar"><div class="seg" role="group" aria-label="Filtrar expedientes">${vistas.map(([k, t, l]) => `<button data-v="${k}" aria-pressed="${k === sel}">${t}<span class="n">${l.length}</span></button>`).join('')}</div></div>
       ${tabla(v[2])}</div></div>`;
