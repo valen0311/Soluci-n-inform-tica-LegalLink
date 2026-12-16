@@ -181,7 +181,7 @@ app.get('/auth/callback', async (req, res) => {
   } catch (e) { console.error(e.message); res.redirect('/?error=clio'); }
 });
 app.get('/estado', (req, res) => res.json({ mock: MOCK }));
-app.get('/auth/logout', (req, res) => { sessions.delete(req.sid); res.redirect('/'); });
+app.get('/auth/logout', (req, res) => { sessions.delete(req.sid); res.redirect(req.query.cambio ? '/?cambio=1' : '/'); });
 
 // ---------- Utilidades ----------
 const api = express.Router();

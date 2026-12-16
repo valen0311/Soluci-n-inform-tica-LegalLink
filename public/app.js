@@ -32,6 +32,17 @@ async function act(btn, errEl, fn) {
   if (btn) btn.disabled = true; if (errEl) errEl.textContent = '';
   try { await fn(); } catch (e) { showErr(errEl, e); } finally { if (btn) btn.disabled = false; }
 }
+// Cambiar de usuario: además de salir del portal, cierra la sesión de Clio en una ventana breve,
+// para que al volver a entrar Clio pida el correo y la contraseña de la otra persona
+function salirDeClio(destino) {
+  const w = window.open('https://app.clio.com/logout', 'clio_logout', 'width=520,height=640');
+  toast('Cerrando la sesión de Clio…');
+  setTimeout(() => { try { w && w.close(); } catch {} location.href = destino; }, 2500);
+}
+document.addEventListener('click', (ev) => {
+  const a = ev.target.closest('[data-salir]'); if (!a) return;
+  ev.preventDefault(); salirDeClio(a.dataset.salir);
+});
 const esSup = () => ME && ME.rol !== 'estudiante';
 const rolNombre = { estudiante: 'Estudiante', profesor: 'Profesor asesor', coordinador: 'Coordinación' };
 const profesores = () => EQUIPO.filter((u) => u.rol === 'profesor');
@@ -87,7 +98,7 @@ async function render() {
   if (esSup()) links.push(['#/indicadores', 'monitoring', 'Indicadores'], ['#/universidad', 'school', 'Universidad']);
   const activo = (u) => (u === '#/' ? h === '#/' || h === '#' : u === '#/expedientes' ? h.startsWith('#/expedientes') || h.startsWith('#/caso') : u === '#/contactos' ? h.startsWith('#/contacto') : h.startsWith(u));
   $('#nav').innerHTML = links.map((l) => (l ? `<a href="${l[0]}" ${activo(l[0]) ? 'aria-current="page"' : ''}>${icon(l[1])}<span class="l">${l[2]}</span></a>` : '<hr>')).join('');
-  $('#who').innerHTML = `<div>${esc(ME.nombre)}<small>${rolNombre[ME.rol]}</small></div><span class="avatar" aria-hidden="true">${esc(iniciales(ME.nombre))}</span><a class="iconbtn" href="/auth/logout" title="Cerrar sesión" aria-label="Cerrar sesión">${icon('logout')}</a>`;
+  $('#who').innerHTML = `<div>${esc(ME.nombre)}<small>${rolNombre[ME.rol]}</small></div><span class="avatar" aria-hidden="true">${esc(iniciales(ME.nombre))}</span><a class="iconbtn" href="/auth/logout" data-salir="/auth/logout?cambio=1" title="Cerrar sesión o cambiar de usuario" aria-label="Cerrar sesión o cambiar de usuario">${icon('logout')}</a>`;
   main.className = ''; main.onclick = null; main.onchange = null; main.oninput = null; main.onkeydown = null;
   for (const [re, fn] of routes) {
     const m = h.match(re);
@@ -123,9 +134,11 @@ function login() {
   $('#solo').innerHTML = `<main class="login"><div class="card">
     <h1 class="logo"><img src="/logo.svg" alt="" width="40" height="40"><span>Legal<b>Link</b></span></h1>
     <p>Tu clínica jurídica, conectada.</p>
+    ${new URLSearchParams(location.search).get('cambio') ? `<p class="meta">Sesión cerrada en el portal y en Clio. Ya puede entrar otra persona.</p>` : ''}
     ${err ? `<p class="err" style="justify-content:center">${icon('error')}No se pudo iniciar sesión con Clio. Intenta de nuevo.</p>` : ''}
     <a class="btn" href="/auth/login" style="margin-top:10px">${icon('login')}Iniciar sesión con Clio</a>
     <p style="font-size:13px;margin-top:20px">Usa tu cuenta de Clio Manage de la clínica.</p>
+    <p style="font-size:13px"><a href="/auth/login" data-salir="/auth/login">¿Entra otra persona? Iniciar sesión con otra cuenta de Clio</a></p>
     <p style="font-size:13px" id="dev"></p></div></main>`;
   fetch('/estado').then((r) => r.json()).then((e) => {
     if (e.mock) $('#dev').innerHTML = 'Modo de desarrollo · entrar como: ' + ['estudiante', 'profesor', 'coordinador'].map((r) => `<a href="/auth/login?como=${r}">${r}</a>`).join(' · ');
