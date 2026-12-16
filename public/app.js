@@ -109,13 +109,13 @@ window.addEventListener('blur', () => { ultimaVista = Date.now(); });
 function login() {
   $('#shell').hidden = true;
   const err = new URLSearchParams(location.search).get('error');
-  $('#solo').innerHTML = `<div class="login"><div class="card">
-    <div class="logo"><img src="/logo.svg" alt="" width="40" height="40"><span>Legal<b>Link</b></span></div>
+  $('#solo').innerHTML = `<main class="login"><div class="card">
+    <h1 class="logo"><img src="/logo.svg" alt="" width="40" height="40"><span>Legal<b>Link</b></span></h1>
     <p>Tu clínica jurídica, conectada.</p>
     ${err ? `<p class="err" style="justify-content:center">${icon('error')}No se pudo iniciar sesión con Clio. Intenta de nuevo.</p>` : ''}
     <a class="btn" href="/auth/login" style="margin-top:10px">${icon('login')}Iniciar sesión con Clio</a>
     <p style="font-size:13px;margin-top:20px">Usa tu cuenta de Clio Manage de la clínica.</p>
-    <p style="font-size:13px" id="dev"></p></div></div>`;
+    <p style="font-size:13px" id="dev"></p></div></main>`;
   fetch('/estado').then((r) => r.json()).then((e) => {
     if (e.mock) $('#dev').innerHTML = 'Modo de desarrollo · entrar como: ' + ['estudiante', 'profesor', 'coordinador'].map((r) => `<a href="/auth/login?como=${r}">${r}</a>`).join(' · ');
   }).catch(() => {});
@@ -214,7 +214,7 @@ async function contactos() {
 }
 async function contacto(id) {
   const c = await api('/contactos/' + id);
-  main.innerHTML = `<div class="page"><div class="mhead"><span class="avatar">${esc(iniciales(c.nombre))}</span><span class="num">${esc(c.nombre)}</span><a class="btn sec sm" href="#/contacto/${id}/editar">${icon('edit')}Editar</a></div>
+  main.innerHTML = `<div class="page"><div class="mhead"><span class="avatar">${esc(iniciales(c.nombre))}</span><h1 class="num">${esc(c.nombre)}</h1><a class="btn sec sm" href="#/contacto/${id}/editar">${icon('edit')}Editar</a></div>
     <div class="sub">Cédula ${esc(c.cedula || '—')}</div>
     <div class="cols" style="margin-top:18px"><div class="card"><h2>Expedientes</h2>${c.casos.length ? `<table><thead><tr><th>Expediente</th><th>Área</th><th>Fase</th><th>Apertura</th></tr></thead><tbody>${c.casos.map((x) => `<tr><td><a href="#/caso/${x.id}">${esc(x.numero)}</a><div class="desc">${esc(x.descripcion)}</div></td><td>${esc(x.area)}</td><td>${faseMini(x)}</td><td>${fecha(x.apertura)}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin expedientes como solicitante.</div>'}
       <a class="btn sec" style="margin-top:12px" href="#/expedientes/nuevo" data-sol="${id}">${icon('add')}Nuevo expediente para esta persona</a></div>
@@ -426,7 +426,7 @@ async function detalle(id, tab = 'panel') {
   const s = c.solicitante || {};
   const persona = (p, rolTxt) => `<a class="contact" href="#/contacto/${p.id}"><span class="avatar">${esc(iniciales(p.nombre || p.name))}</span><div>${esc(p.nombre || p.name)}<div class="meta">${rolTxt}${p.cedula ? ' · ' + esc(p.cedula) : ''}</div></div></a>`;
 
-  const actividades = `<div class="card"><h2>Actividades y plazos</h2>${c.actividades.length ? `<table><thead><tr><th></th><th>Actividad</th><th>Prioridad</th><th>Fecha límite</th><th>Asignada a</th></tr></thead><tbody>${[...c.actividades].sort((a, b) => (a.status === 'complete') - (b.status === 'complete') || (a.due_at || '').localeCompare(b.due_at || '')).map((t) => `<tr>
+  const actividades = `<div class="card"><h2>Actividades y plazos</h2>${c.actividades.length ? `<table><thead><tr><th><span class="vh">Hecha</span></th><th>Actividad</th><th>Prioridad</th><th>Fecha límite</th><th>Asignada a</th></tr></thead><tbody>${[...c.actividades].sort((a, b) => (a.status === 'complete') - (b.status === 'complete') || (a.due_at || '').localeCompare(b.due_at || '')).map((t) => `<tr>
       <td><input type="checkbox" class="check" data-a="estadoTarea" data-id="${t.id}" ${t.status === 'complete' ? 'checked' : ''} aria-label="Marcar como hecha: ${esc(t.name)}"></td>
       <td class="wrap">${esc(t.name)}${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}</td><td><span class="chip ${t.priority === 'high' ? 'alta' : ''}">${prioridad[t.priority] || 'Normal'}</span></td><td>${vence(t)}</td><td>${esc(t.assignee?.name || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin actividades.</div>'}
     ${abierto ? `<details class="form" ${tab === 'actividades' ? 'open' : ''}><summary>${icon('add')}Nueva actividad</summary>
@@ -435,7 +435,7 @@ async function detalle(id, tab = 'panel') {
       <div><label for="ta">Asignada a</label><select id="ta">${opts(EQUIPO.map((u) => [u.id, u.nombre]), c.estudiante?.id || ME.id)}</select></div></div>
       <button class="btn" data-a="tarea" style="margin-top:12px">Guardar actividad</button><div class="err" id="eT"></div></details>` : ''}</div>`;
   const documentos = `<div class="card"><h2>Documentos<span class="actions">${abierto && esSup() ? `<select id="tpl" aria-label="Plantilla"><option value="">Generar desde plantilla…</option>${c.proceso === 'conciliacion' ? opts([['acta', 'Acta de Conciliación'], ['noAcuerdo', 'Constancia de No Acuerdo'], ['noComparecencia', 'Constancia de No Comparecencia'], ['noConciliable', 'Constancia de Asunto No Conciliable']]) : opts([['remision', 'Constancia de Remisión']])}</select>` : ''}<button class="btn sec sm" data-a="copia">${icon('content_copy')}Copia del expediente</button>${abierto ? `<label class="btn sec sm" style="margin:0;color:var(--texto)">${icon('upload_file')}Subir documento<input type="file" hidden data-a="subir"></label>` : ''}</span></h2>
-    ${c.documentos.length ? `<table><thead><tr><th>Nombre</th><th>Versión</th><th>Modificado</th><th></th></tr></thead><tbody>${c.documentos.map((d) => `<tr><td class="wrap">${icon('description')} ${esc(d.name)}</td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fecha((d.updated_at || '').slice(0, 10))}</td>
+    ${c.documentos.length ? `<table><thead><tr><th>Nombre</th><th>Versión</th><th>Modificado</th><th><span class="vh">Acciones</span></th></tr></thead><tbody>${c.documentos.map((d) => `<tr><td class="wrap">${icon('description')} ${esc(d.name)}</td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fecha((d.updated_at || '').slice(0, 10))}</td>
       <td style="text-align:right"><button class="btn text" data-a="versiones" data-id="${d.id}">Historial</button><a class="btn text" href="/api/documentos/${d.id}/descargar" target="_blank" rel="noopener">Descargar</a>${abierto ? `<label class="btn text" style="margin:0;display:inline-flex">Nueva versión<input type="file" hidden data-a="version" data-id="${d.id}"></label>` : ''}</td></tr><tr class="vers" id="v${d.id}" hidden><td colspan="4"></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin documentos.</div>'}<div class="err" id="eD"></div></div>`;
   const notas = `<div class="card"><h2>Notas y análisis</h2>${abierto ? `<details class="form"><summary>${icon('add')}Nueva nota</summary><label for="nt">Título</label><input id="nt" maxlength="120"><label for="nx">Nota</label><textarea id="nx"></textarea><button class="btn" data-a="nota" style="margin-top:10px">Guardar nota</button><div class="err" id="eN"></div></details>` : ''}
     <ul class="list">${c.notas.length ? c.notas.map((n) => `<li><div class="t"><b>${esc(n.subject)}</b><small>${esc(n.author?.name || '')} · ${fechaHora(n.created_at)}</small><div class="nota">${esc(n.detail)}</div></div></li>`).join('') : '<li class="meta">Sin notas. Usa «Investigar con Abu» y guarda el análisis aquí.</li>'}</ul></div>`;
@@ -472,7 +472,7 @@ async function detalle(id, tab = 'panel') {
       return `<div class="card"><h2>Historial del expediente</h2><ul class="timeline">${ev.map((x) => `<li>${icon(x.i)}<div><div>${esc(x.txt)}</div><div class="meta">${fechaHora(x.t)}${x.q ? ' · ' + esc(x.q) : ''}</div></div></li>`).join('')}</ul></div>`;
     })(),
   };
-  main.innerHTML = `<div class="page"><div class="mhead"><span class="num">${esc(c.numero)}</span><span class="pill ${abierto ? '' : 'cerrado'}">${abierto ? 'Abierto' : 'Cerrado'}</span><span class="stagechip">${esc(c.fases[f] || '')}</span>${abierto && f === 5 ? `<span class="pill">${icon('verified')} Firmado</span>` : ''}
+  main.innerHTML = `<div class="page"><div class="mhead"><h1 class="num">${esc(c.numero)}</h1><span class="pill ${abierto ? '' : 'cerrado'}">${abierto ? 'Abierto' : 'Cerrado'}</span><span class="stagechip">${esc(c.fases[f] || '')}</span>${abierto && f === 5 ? `<span class="pill">${icon('verified')} Firmado</span>` : ''}
       <span class="sp"></span>${abierto ? `<a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Investigar con Abu</a>` : ''}${esSup() && abierto ? `<a class="btn" href="#/caso/${c.id}/editar">Editar expediente</a>` : ''}</div>
     <div class="sub">${esc(c.descripcion)}</div>
     <div class="tabs" role="tablist">${tabs.map(([k, t]) => `<a role="tab" href="#/caso/${id}/${k}" aria-selected="${k === tab}">${t}</a>`).join('')}</div>
@@ -531,7 +531,7 @@ async function tareas() {
   let sel = 'pend';
   const pintar = () => {
     const l = ts.filter((t) => (sel === 'todas' ? true : sel === 'pend' ? t.status !== 'complete' : t.status === 'complete')).sort((a, b) => (a.due_at || '').localeCompare(b.due_at || ''));
-    $('#tabla').innerHTML = l.length ? `<table><thead><tr><th></th><th>Fecha límite</th><th>Actividad</th><th>Prioridad</th><th>Expediente</th><th>Asignada a</th></tr></thead><tbody>${l.map((t) => `<tr><td><input type="checkbox" class="check" data-id="${t.id}" ${t.status === 'complete' ? 'checked' : ''} aria-label="Marcar como hecha: ${esc(t.name)}"></td><td>${vence(t)}</td><td class="wrap">${esc(t.name)}${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}</td><td><span class="chip ${t.priority === 'high' ? 'alta' : ''}">${prioridad[t.priority] || 'Normal'}</span></td><td><a href="#/caso/${t.matter?.id}/actividades">${esc(t.matter?.display_number || '')}</a></td><td>${esc(t.assignee?.name || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No hay actividades en esta vista.</div>';
+    $('#tabla').innerHTML = l.length ? `<table><thead><tr><th><span class="vh">Hecha</span></th><th>Fecha límite</th><th>Actividad</th><th>Prioridad</th><th>Expediente</th><th>Asignada a</th></tr></thead><tbody>${l.map((t) => `<tr><td><input type="checkbox" class="check" data-id="${t.id}" ${t.status === 'complete' ? 'checked' : ''} aria-label="Marcar como hecha: ${esc(t.name)}"></td><td>${vence(t)}</td><td class="wrap">${esc(t.name)}${t.description ? `<div class="desc">${esc(t.description)}</div>` : ''}</td><td><span class="chip ${t.priority === 'high' ? 'alta' : ''}">${prioridad[t.priority] || 'Normal'}</span></td><td><a href="#/caso/${t.matter?.id}/actividades">${esc(t.matter?.display_number || '')}</a></td><td>${esc(t.assignee?.name || '—')}</td></tr>`).join('')}</tbody></table>` : '<div class="empty">No hay actividades en esta vista.</div>';
     $$('[data-v]').forEach((b) => b.setAttribute('aria-pressed', b.dataset.v === sel));
   };
   const n = (k) => ts.filter((t) => (k === 'todas' ? true : k === 'pend' ? t.status !== 'complete' : t.status === 'complete')).length;
@@ -547,7 +547,7 @@ async function calendario() {
   const es = await api('/agenda');
   const grupos = es.reduce((acc, e) => { const k = new Date(e.start_at).toLocaleDateString('en-CA', { timeZone: 'America/Caracas' }); (acc[k] ||= []).push(e); return acc; }, {});
   main.innerHTML = `<div class="page"><div class="head"><div><h1>Calendario</h1><div class="sub">Audiencias y citas de la clínica. Para programar una, entra al expediente → Calendario.</div></div></div>
-    ${Object.keys(grupos).length ? Object.entries(grupos).map(([d, l]) => `<div class="dia ${d < hoy() ? 'pasado' : ''}"><h3>${new Date(d + 'T12:00:00').toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}${d === hoy() ? ' · Hoy' : ''}</h3>
+    ${Object.keys(grupos).length ? Object.entries(grupos).map(([d, l]) => `<div class="dia ${d < hoy() ? 'pasado' : ''}"><h2>${new Date(d + 'T12:00:00').toLocaleDateString('es-VE', { weekday: 'long', day: 'numeric', month: 'long' })}${d === hoy() ? ' · Hoy' : ''}</h2>
       ${l.map((e) => `<div class="card evento"><b>${new Date(e.start_at).toLocaleTimeString('es-VE', { hour: '2-digit', minute: '2-digit' })}</b><div><div>${esc(e.summary)}</div><div class="meta">${esc(e.location || '')}${e.matter ? ` · <a href="#/caso/${e.matter.id}">${esc(e.matter.display_number)}</a>` : ''}</div></div></div>`).join('')}</div>`).join('') : '<div class="card empty">No hay eventos.</div>'}</div>`;
 }
 
@@ -557,7 +557,7 @@ async function abu(casoId) {
   main.className = 'full';
   const ruta = { consulta: '/consultation/legal-query', documentos: '/consultation/document-analysis' };
   main.innerHTML = `<div class="abu"><iframe id="abuf" title="Asistente legal Abu" src="${ME.abu + ruta.consulta}" allow="microphone; clipboard-write"></iframe>
-    <aside><h1 style="font-size:24px">Asistente Abu</h1><p class="meta">Consulta la normativa venezolana, analiza documentos o redacta borradores. Abu permite hasta 50 consultas al día.</p>
+    <aside aria-label="Panel del asistente Abu"><h1 style="font-size:24px">Asistente Abu</h1><p class="meta">Consulta la normativa venezolana, analiza documentos o redacta borradores. Abu permite hasta 50 consultas al día.</p>
       <div class="seg" role="group" aria-label="Herramienta de Abu"><button data-r="consulta" aria-pressed="true">Consulta y redacción</button><button data-r="documentos" aria-pressed="false">Analizar documento</button></div>
       <label for="caso">Expediente</label><select id="caso">${opts(casos.map((c) => [c.id, `${c.numero} · ${c.solicitante?.name || ''}`]), casoId, 'Elige el expediente…')}</select>
       <div class="puente"><b>1. Entrada</b> · Clio → Abu<button class="btn sec" id="ctx" style="width:100%;justify-content:center;margin-top:6px">${icon('content_copy')}Copiar contexto del caso</button><span class="meta">Pégalo en el chat de Abu.</span></div>
@@ -633,7 +633,7 @@ async function documentosGeneral() {
   const tipos = ['Recaudos y certificaciones', 'Borradores y documentos legales', 'Actas y constancias', 'Citaciones', 'Remisión', 'Otros documentos'];
   const pintar = () => {
     const l = docs.filter((d) => (!f.tipo || tipoDoc(d.name) === f.tipo) && (!f.q || [d.name, d.matter?.display_number].join(' ').toLowerCase().includes(f.q)));
-    $('#tabla').innerHTML = l.length ? `<table><thead><tr><th>Nombre</th><th>Tipo</th><th>Expediente</th><th>Versión</th><th>Última modificación</th><th></th></tr></thead><tbody>${l.map((d) => `<tr><td class="wrap">${icon(/\.pdf$/i.test(d.name) ? 'picture_as_pdf' : 'description')} ${esc(d.name)}</td><td>${esc(tipoDoc(d.name))}</td><td><a href="#/caso/${d.matter.id}/documentos">${esc(d.matter.display_number)}</a></td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fechaHora(d.updated_at)}</td>
+    $('#tabla').innerHTML = l.length ? `<table><thead><tr><th>Nombre</th><th>Tipo</th><th>Expediente</th><th>Versión</th><th>Última modificación</th><th><span class="vh">Acciones</span></th></tr></thead><tbody>${l.map((d) => `<tr><td class="wrap">${icon(/\.pdf$/i.test(d.name) ? 'picture_as_pdf' : 'description')} ${esc(d.name)}</td><td>${esc(tipoDoc(d.name))}</td><td><a href="#/caso/${d.matter.id}/documentos">${esc(d.matter.display_number)}</a></td><td>v${d.latest_document_version?.version_number || 1}</td><td>${fechaHora(d.updated_at)}</td>
       <td style="text-align:right"><button class="btn text" data-v="${d.id}">Historial</button><a class="btn text" href="/api/documentos/${d.id}/descargar" target="_blank" rel="noopener">Abrir</a></td></tr><tr class="vers" id="v${d.id}" hidden><td colspan="6"></td></tr>`).join('')}</tbody></table>` : '<div class="empty">No hay documentos con estos filtros.</div>';
   };
   main.innerHTML = `<div class="page"><div class="head"><div><h1>Documentos</h1><div class="sub">Todos los documentos de ${ME.rol === 'estudiante' ? 'tus expedientes' : 'los expedientes'}, guardados en Clio con control de versiones. Para subir uno, entra al expediente.</div></div></div>
