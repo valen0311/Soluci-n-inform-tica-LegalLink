@@ -226,12 +226,22 @@ async function abu(casoId) {
     <aside><h1 style="font-size:24px">Asistente Abu</h1><p class="meta">Consulta la normativa venezolana o analiza un documento. Luego copia la respuesta y guárdala en el expediente.</p>
       <div class="seg" role="group" aria-label="Herramienta de Abu"><button data-r="consulta" aria-pressed="true">Consulta legal</button><button data-r="documentos" aria-pressed="false">Analizar documento</button></div>
       <label for="caso">Expediente</label><select id="caso"><option value="">Elige el caso…</option>${casos.map((c) => `<option value="${c.id}" ${String(c.id) === casoId ? 'selected' : ''}>${esc(c.numero)} · ${esc(c.solicitante)}</option>`).join('')}</select>
+      <button class="btn sec" id="ctx" style="margin-top:10px;justify-content:center">${icon('content_copy')}Copiar contexto del caso para Abu</button>
+      <div class="meta" style="margin-top:6px">Entrada: datos del expediente en Clio → pégalos en Abu. Salida: la respuesta de Abu → se guarda como nota en Clio.</div>
       <label for="tit">Título</label><input id="tit" value="Análisis con Abu" maxlength="120">
       <label for="txt">Análisis de Abu</label><textarea id="txt" placeholder="Pega aquí la respuesta de Abu"></textarea>
       <button class="btn" id="guardar" style="margin-top:14px;justify-content:center">Guardar análisis en el expediente</button><div class="err" id="eA"></div>
       <p class="meta" style="margin-top:12px">Abu permite hasta 50 consultas al día.</p></aside></div>`;
   main.onclick = (ev) => { const b = ev.target.closest('[data-r]'); if (!b) return; $('#abuf').src = ME.abu + ruta[b.dataset.r]; main.querySelectorAll('[data-r]').forEach((x) => x.setAttribute('aria-pressed', x === b)); };
   main.onchange = null;
+  $('#ctx').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
+    const id = $('#caso').value; if (!id) throw new Error('Elige primero el expediente');
+    const c = await api('/casos/' + id);
+    const pend = c.actividades.filter((t) => t.status !== 'complete').map((t) => `- ${t.name} (plazo ${t.due_at})`).join('\n') || '- Ninguna';
+    const texto = `Actúa como asesor de una clínica jurídica en Venezuela. Analiza este caso con base en la legislación venezolana vigente y cita los artículos aplicables.\n\nExpediente: ${c.numero}\nÁrea: ${c.area}\nMateria: ${c.materia || 'no indicada'}\nHechos: ${c.descripcion}\nFase actual: ${sinNum(c.fases[c.faseActual])}\nActividades pendientes:\n${pend}\n\nIndica: 1) normas aplicables, 2) derechos y obligaciones de las partes, 3) recomendación para el solicitante.`;
+    await navigator.clipboard.writeText(texto);
+    toast('Contexto copiado: pégalo en Abu');
+  }));
   $('#guardar').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el análisis');
     await api(`/casos/${id}/notas`, { method: 'POST', body: { titulo: $('#tit').value, texto: $('#txt').value } });

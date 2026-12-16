@@ -23,6 +23,11 @@ const PORT = process.env.PORT || 3000;
 const SECRET = process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex');
 
 app.set('trust proxy', 1);
+// Clio solo acepta http://127.0.0.1 como retorno local: si se abre "localhost", se redirige
+app.use((req, res, next) => {
+  if (!MOCK && /^localhost(:\d+)?$/.test(req.headers.host || '')) return res.redirect(`http://127.0.0.1:${PORT}${req.originalUrl}`);
+  next();
+});
 app.use(express.json({ limit: '1mb' }));
 
 // ---------- Sesiones (en memoria; cookie firmada, httpOnly y segura) ----------
@@ -290,4 +295,7 @@ api.get('/indicadores', soloProfesor, wrap(async (req, res) => {
 app.use('/api', api);
 app.use(express.static('public', { extensions: ['html'] }));
 app.get('*', (req, res) => res.sendFile(__dirname + '/public/index.html'));
-app.listen(PORT, () => console.log(`LegalLink en http://localhost:${PORT}${MOCK ? ' (modo de desarrollo, datos de ejemplo)' : ''}`));
+app.listen(PORT, () => {
+  console.log(`LegalLink en http://${MOCK ? 'localhost' : '127.0.0.1'}:${PORT}${MOCK ? ' (modo de desarrollo, datos de ejemplo)' : ' (conectado a Clio)'}`);
+  if (!MOCK && !process.env.CLIO_CLIENT_ID) console.log('ATENCIÓN: falta el archivo .env con CLIO_CLIENT_ID y CLIO_CLIENT_SECRET');
+});
