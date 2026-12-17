@@ -658,6 +658,14 @@ api.get('/indicadores.csv', supervisor, wrap(async (req, res) => {
   res.send('﻿' + filas.map((f) => f.map(q).join(';')).join('\r\n'));
 }));
 
+api.get('/indicadores.pdf', supervisor, wrap(async (req, res) => {
+  const k = await datosIndicadores(req.s, req.query.desde, req.query.hasta);
+  const doc = require('./src/reporte').reporteIndicadores(k, { emitidoPor: req.s.user.nombre });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="informe-indicadores-legallink-${hoy()}.pdf"`);
+  doc.pipe(res); doc.end();
+}));
+
 app.use('/api', api);
 app.use(express.static('public', { extensions: ['html'] }));
 app.get('*', (req, res) => res.sendFile(__dirname + '/public/index.html'));
