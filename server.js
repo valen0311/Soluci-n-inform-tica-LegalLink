@@ -111,13 +111,20 @@ app.use((req, res, next) => {
 
 // ---------- Roles (desde los grupos de Clio) ----------
 let usuariosCache = null;
+// Rol de cada persona según los grupos de Clio (Profesores / Estudiantes); administradores = coordinación.
+// Un usuario que no es administrador puede no ver los grupos de los demás: en ese caso se usa el rol que ya se
+// había visto con otra cuenta y, si no hay, el tipo de usuario de Clio (abogado = profesor; los demás = estudiante).
+const rolesVistos = new Map();
 async function usuarios(s) {
   if (usuariosCache && usuariosCache.t > Date.now() - 300000) return usuariosCache.lista;
-  const us = await clio.call(s, 'GET', 'users', { query: { fields: 'id,name,subscription_type,enabled,roles' } });
-  const lista = await Promise.all(us.filter((u) => u.enabled !== false).map(async (u) => {
-    const gs = await clio.call(s, 'GET', 'groups', { query: { user_id: u.id, fields: 'id,name' } });
+  const us = (await clio.call(s, 'GET', 'users', { query: { fields: 'id,name,subscription_type,enabled,roles' } })).filter((u) => u.enabled !== false);
+  const lista = await Promise.all(us.map(async (u) => {
+    const gs = await clio.call(s, 'GET', 'groups', { query: { user_id: u.id, fields: 'id,name' } }).catch(() => []);
     const n = gs.map((g) => g.name);
-    const rol = n.includes(C.GRUPOS.profesores) ? 'profesor' : n.includes(C.GRUPOS.estudiantes) ? 'estudiante' : (u.roles || []).includes('admin') ? 'coordinador' : 'estudiante';
+    let rol = n.includes(C.GRUPOS.profesores) ? 'profesor' : n.includes(C.GRUPOS.estudiantes) ? 'estudiante' : null;
+    if (rol) rolesVistos.set(u.id, rol);
+    if (!rol && (u.roles || []).includes('admin')) rol = 'coordinador';
+    if (!rol) rol = rolesVistos.get(u.id) || (u.subscription_type === 'Attorney' ? 'profesor' : 'estudiante');
     return { id: u.id, nombre: u.name, rol };
   }));
   usuariosCache = { t: Date.now(), lista };
