@@ -188,3 +188,9 @@ input[aria-invalid=true]{border-color:var(--rojo)}
 
 @media (max-width:900px){.shell{grid-template-columns:1fr;grid-template-rows:auto auto 1fr}.side{grid-row:auto;flex-direction:row;align-items:center;overflow-x:auto}nav{flex-direction:row}.cols,.abu{grid-template-columns:1fr}.kpis{grid-template-columns:1fr 1fr}.search{display:none}}
 @media print{.side,.bar,.actions,details.form{display:none}.shell{display:block}main{border-radius:0}}
+/* Zona para soltar el PDF de Abu */
+.zona{display:flex;gap:10px;align-items:center;border:1.5px dashed #B4B4B4;border-radius:8px;padding:12px;margin-top:10px;cursor:pointer;font-size:13px;color:#262626;background:#fff}
+.zona:hover,.zona.sobre{border-color:#0F41CE;background:#EFF6FF}
+.zona:focus-within{outline:2px solid #0F41CE;outline-offset:2px}
+.zona.cargando{opacity:.6;pointer-events:none}
+.zona .ms{font-size:28px;color:#062E9F}

@@ -618,8 +618,10 @@ async function abu(casoId) {
       <div class="puente"><b>1. Entrada</b> · Clio → Abu<button class="btn sec" id="ctx" style="width:100%;justify-content:center;margin-top:6px">${icon('content_copy')}Copiar contexto del caso</button><span class="meta">Pégalo en el chat de Abu.</span></div>
       <div class="puente"><b>2. Salida</b> · Abu → Clio
       <label for="tit">Título</label><select id="tit">${opts(['Análisis jurídico (Abu)', 'Análisis de documento (Abu)', 'Borrador sugerido por Abu', 'Consulta normativa (Abu)'])}</select>
-      <label for="txt">Respuesta de Abu</label><textarea id="txt" placeholder="Pega aquí la respuesta de Abu"></textarea>
-      <button class="btn" id="guardar" style="width:100%;justify-content:center;margin-top:10px">Guardar análisis en el expediente</button></div><div class="err" id="eA"></div></aside></div>`;
+      <label class="zona" id="zonaAbu" for="pdfAbu">${icon('upload_file')}<span><b>Arrastra aquí el PDF que te dio Abu</b><br>o pulsa para elegirlo. Se guarda en Documentos y su texto como nota.</span><input type="file" id="pdfAbu" accept="application/pdf,.pdf" class="vh"></label>
+      <button class="btn" id="pegarGuardar" style="width:100%;justify-content:center;margin-top:10px">${icon('content_paste')}Guardar lo que copié de Abu</button>
+      <details style="margin-top:10px"><summary class="meta">Pegar o editar la respuesta a mano</summary><label for="txt">Respuesta de Abu</label><textarea id="txt" placeholder="Pega aquí la respuesta de Abu"></textarea>
+      <button class="btn sec" id="guardar" style="width:100%;justify-content:center;margin-top:8px">Guardar análisis en el expediente</button></details></div><div class="err" id="eA"></div></aside></div>`;
   main.onclick = (ev) => { const b = ev.target.closest('[data-r]'); if (!b) return; $('#abuf').src = ME.abu + ruta[b.dataset.r]; $$('[data-r]').forEach((x) => x.setAttribute('aria-pressed', x === b)); };
   $('#ctx').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige primero el expediente');
@@ -635,6 +637,30 @@ async function abu(casoId) {
       ta.value = texto; ta.focus(); ta.select();
       toast(document.execCommand('copy') ? 'Contexto copiado: pégalo en Abu' : 'Texto seleccionado: cópialo con Ctrl+C y pégalo en Abu');
     }
+  }));
+  // Atajo 1: el PDF de Abu va directo al expediente (Documentos + nota con su texto)
+  const subirPdfAbu = (archivo) => act($('#pegarGuardar'), $('#eA'), async () => {
+    const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el PDF de Abu');
+    if (!archivo) return;
+    const fd = new FormData(); fd.append('archivo', archivo); fd.append('titulo', val('tit'));
+    $('#zonaAbu').classList.add('cargando');
+    try { const r = await api(`/casos/${id}/abu-pdf`, { method: 'POST', form: fd }); toast(r.caracteres ? 'PDF de Abu guardado en Documentos y su texto como nota en Clio' : 'PDF de Abu guardado en Documentos (no tenía texto seleccionable)'); }
+    finally { $('#zonaAbu').classList.remove('cargando'); $('#pdfAbu').value = ''; }
+  });
+  $('#pdfAbu').addEventListener('change', () => subirPdfAbu($('#pdfAbu').files[0]));
+  const zona = $('#zonaAbu');
+  ['dragenter', 'dragover'].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.add('sobre'); }));
+  ['dragleave', 'drop'].forEach((t) => zona.addEventListener(t, (e) => { e.preventDefault(); zona.classList.remove('sobre'); }));
+  zona.addEventListener('drop', (e) => subirPdfAbu(e.dataTransfer.files[0]));
+  // Atajo 2: lo que se copió en Abu se guarda con un clic, sin pegarlo a mano
+  $('#pegarGuardar').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
+    const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el análisis');
+    let texto = '';
+    try { texto = await navigator.clipboard.readText(); }
+    catch { $('details').open = true; $('#txt').focus(); throw new Error('El navegador no dejó leer lo copiado: pégalo aquí abajo con Ctrl+V y pulsa Guardar'); }
+    if (!texto.trim()) throw new Error('No hay nada copiado: en Abu, copia la respuesta y vuelve a pulsar');
+    await api(`/casos/${id}/notas`, { method: 'POST', body: { titulo: val('tit'), texto } });
+    toast('Respuesta de Abu guardada como nota en Clio');
   }));
   $('#guardar').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el análisis');

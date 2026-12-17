@@ -552,6 +552,23 @@ api.post('/casos/:id/notas', wrap(async (req, res) => {
   res.json(await nota(req.s, req.params.id, (txt(titulo) || 'Análisis con Abu').slice(0, 120), txt(texto)));
 }));
 
+// Abu → Clio en un paso: el PDF que entrega Abu se guarda en Documentos y su texto queda como nota del expediente
+api.post('/casos/:id/abu-pdf', upload.single('archivo'), wrap(async (req, res) => {
+  if (!req.file) throw bad('Elige el PDF que te dio Abu');
+  const original = Buffer.from(req.file.originalname, 'latin1').toString('utf8');
+  if (!/\.pdf$/i.test(original) && req.file.mimetype !== 'application/pdf') throw bad('El archivo de Abu debe ser un PDF');
+  const { caso } = await getMatter(req.s, req.params.id);
+  if (!puedeVer(req.s.user, caso)) throw bad('Este expediente no está asignado a ti');
+  const titulo = (txt(req.body.titulo) || 'Análisis jurídico (Abu)').slice(0, 120);
+  let texto = '';
+  try { texto = (await require('pdf-parse/lib/pdf-parse.js')(req.file.buffer)).text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim(); } catch { texto = ''; }
+  const nombre = `${titulo.replace(/\s*\(Abu\)$/, '')} (Abu) - ${caso.numero}.pdf`;
+  const documento = await clio.uploadDocument(req.s, { matterId: req.params.id, name: nombre, buffer: req.file.buffer, contentType: 'application/pdf' });
+  const detalle = (texto ? texto.slice(0, 30000) + (texto.length > 30000 ? '\n[…] Texto completo en el PDF.' : '') : 'El PDF no tiene texto seleccionable.') + `\n\nArchivo en Documentos: ${nombre}`;
+  await nota(req.s, req.params.id, titulo, detalle);
+  res.json({ documento, nombre, caracteres: texto.length });
+}));
+
 // RF-09: documentos con versionado
 api.post('/casos/:id/documentos', upload.single('archivo'), wrap(async (req, res) => {
   if (!req.file) throw bad('Elige un archivo');
