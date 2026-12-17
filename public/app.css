@@ -194,3 +194,9 @@ input[aria-invalid=true]{border-color:var(--rojo)}
 .zona:focus-within{outline:2px solid #0F41CE;outline-offset:2px}
 .zona.cargando{opacity:.6;pointer-events:none}
 .zona .ms{font-size:28px;color:#062E9F}
+/* Aportes de Abu en el panel del expediente y confirmación en la pantalla de Abu */
+.abuaportes{border:1px solid #D8D8D8;background:#fff;border-radius:8px;padding:10px 12px;margin:10px 0;font-size:13px}
+.abuaportes ul{list-style:none;margin:6px 0 0;padding:0}.abuaportes li{display:flex;gap:8px;align-items:flex-start;margin:6px 0}
+.okA:not(:empty){display:flex;gap:8px;align-items:flex-start;background:#EFF6FF;border:1px solid #BFD3F5;border-radius:8px;padding:8px 10px;margin-top:10px;font-size:13px;color:#262626}
+.okA .ms{color:#062E9F}
+details.vermas summary{cursor:pointer;color:#0F41CE;font-size:13px;margin-top:4px}

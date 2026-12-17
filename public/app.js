@@ -381,6 +381,14 @@ function confirmaciones(c) {
   const conf = (n) => c.notas.some((x) => x.subject === `Confirmación de asistencia: ${n}`);
   return [[c.solicitante?.nombre, 'solicitante'], ...c.contrapartes.map((p) => [p.name, 'contraparte'])].map(([n, rol]) => `<li class="${conf(n) ? 'ok' : ''}">${icon(conf(n) ? 'check_circle' : 'radio_button_unchecked')} Confirmación de asistencia · ${esc(n)} (${rol === 'solicitante' ? 'solicitante' : 'parte convocada'})${conf(n) ? '' : ` · <button class="btn text" data-a="confirmar" data-parte="${rol}">registrar confirmación</button>`}</li>`).join('');
 }
+// Lo que llegó de Abu al expediente: PDF en Documentos y notas «(Abu)»
+function aportesAbu(c) {
+  const ns = c.notas.filter((n) => /\(Abu\)/.test(n.subject)), ds = c.documentos.filter((d) => /\(Abu\)/.test(d.name));
+  if (!ns.length && !ds.length) return '';
+  return `<div class="abuaportes"><b>${icon('auto_awesome')} Aportes de Abu en este expediente</b><ul>
+    ${ds.map((d) => `<li>${icon('picture_as_pdf')}<a href="/api/documentos/${d.id}/descargar" target="_blank" rel="noopener">${esc(d.name)}</a></li>`).join('')}
+    ${ns.slice(0, 3).map((n) => `<li>${icon('sticky_note_2')}<span><b>${esc(n.subject)}</b> · ${fechaHora(n.created_at)}<br><span class="meta">${esc((n.detail || '').replace(/\s+/g, ' ').slice(0, 160))}…</span> <a href="#/caso/${c.id}/notas">ver completo</a></span></li>`).join('')}</ul></div>`;
+}
 function panelPaso(c) {
   const f = c.faseActual, conc = c.proceso === 'conciliacion', sup = esSup();
   if (c.estado !== 'Open') {
@@ -432,7 +440,7 @@ function panelPaso(c) {
       <button class="btn" data-a="audiencia">Registrar resultado de la audiencia</button><div class="err" id="eP"></div></div>`;
   if (f === 2 && !conc) {
     const analisis = c.notas.filter((n) => !/entrevista|elegibilidad/i.test(n.subject)).length;
-    return `<div class="callout">${enc(PASOS.asesoria[2])}<ul class="checks"><li class="${analisis ? 'ok' : ''}">${icon(analisis ? 'check_circle' : 'radio_button_unchecked')} Análisis jurídico guardado en el expediente (${analisis})</li></ul>
+    return `<div class="callout">${enc(PASOS.asesoria[2])}<ul class="checks"><li class="${analisis ? 'ok' : ''}">${icon(analisis ? 'check_circle' : 'radio_button_unchecked')} Análisis jurídico guardado en el expediente (${analisis})</li></ul>${aportesAbu(c)}
       <a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Investigar con Abu</a>
       <label>¿Debe redactarse un documento legal?</label>${si('redacta', 'Sí: documento legal (carta, contrato, solicitud)', 'No: asesoría para el solicitante')}
       <button class="btn" data-a="investigacion" style="margin-top:12px">Continuar a la redacción</button><div class="err" id="eP"></div></div>`;
@@ -440,7 +448,7 @@ function panelPaso(c) {
   if (f === 3) {
     if (ME.rol === 'profesor') return espera('estudiante');
     return `<div class="callout">${enc(PASOS[c.proceso][3])}${ult ? `<div class="obs"><b>${esc(ult.subject)}:</b> ${esc(ult.detail)}</div>` : ''}
-      <p class="meta">${conc ? 'Descarga el borrador del acta en la pestaña Documentos, completa los acuerdos y súbelo como nueva versión.' : 'Pide a Abu un borrador si te ayuda, ajústalo y súbelo en la pestaña Documentos (o como nueva versión).'}</p>
+      <p class="meta">${conc ? 'Descarga el borrador del acta en la pestaña Documentos, completa los acuerdos y súbelo como nueva versión.' : 'Pide a Abu un borrador si te ayuda, ajústalo y súbelo en la pestaña Documentos (o como nueva versión).'}</p>${aportesAbu(c)}
       <div class="actions"><a class="btn sec" href="#/caso/${c.id}/documentos">${icon('upload_file')}Ir a Documentos (${c.documentos.length})</a><a class="btn sec" href="#/abu/${c.id}">${icon('auto_awesome')}Abu</a>
       <button class="btn" data-a="enviarRevision">Enviar a revisión del profesor</button></div><div class="err" id="eP"></div></div>`;
   }
@@ -486,7 +494,7 @@ async function detalle(id, tab = 'panel') {
       <tr class="vers" id="del${d.id}" hidden><td colspan="4"><div class="confirm"><label for="mot${d.id}">Motivo de la eliminación de «${esc(d.name)}» *</label><div class="row"><input id="mot${d.id}" placeholder="Ej.: documento cargado por error"><button class="btn danger" data-a="borrar" data-id="${d.id}">Eliminar documento</button><button class="btn sec" data-a="pedirBorrar" data-id="${d.id}">Cancelar</button></div><p class="meta">Quedará registrado quién lo eliminó, cuándo y por qué. El archivo pasa a la papelera de Clio.</p></div></td></tr>
       <tr class="vers" id="v${d.id}" hidden><td colspan="4"></td></tr>`).join('')}</tbody></table>` : '<div class="empty">Sin documentos.</div>'}<div class="err" id="eD"></div></div>`;
   const notas = `<div class="card"><h2>Notas y análisis</h2>${abierto ? `<details class="form"><summary>${icon('add')}Nueva nota</summary><label for="nt">Título</label><input id="nt" maxlength="120"><label for="nx">Nota</label><textarea id="nx"></textarea><button class="btn" data-a="nota" style="margin-top:10px">Guardar nota</button><div class="err" id="eN"></div></details>` : ''}
-    <ul class="list">${c.notas.length ? c.notas.map((n) => `<li><div class="t"><b>${esc(n.subject)}</b><small>${esc(n.author?.name || '')} · ${fechaHora(n.created_at)}</small><div class="nota">${esc(n.detail)}</div></div></li>`).join('') : '<li class="meta">Sin notas. Usa «Investigar con Abu» y guarda el análisis aquí.</li>'}</ul></div>`;
+    <ul class="list">${c.notas.length ? c.notas.map((n) => `<li><div class="t"><b>${esc(n.subject)}</b><small>${esc(n.author?.name || '')} · ${fechaHora(n.created_at)}</small>${(n.detail || '').length > 700 ? `<div class="nota">${esc(n.detail.slice(0, 600))}…</div><details class="vermas"><summary>Ver completo (${Math.round(n.detail.length / 1000)} mil caracteres)</summary><div class="nota">${esc(n.detail)}</div></details>` : `<div class="nota">${esc(n.detail)}</div>`}</div></li>`).join('') : '<li class="meta">Sin notas. Usa «Investigar con Abu» y guarda el análisis aquí.</li>'}</ul></div>`;
   const calendario = `<div class="card"><h2>Audiencias y citas</h2><ul class="list">${c.audiencias.length ? c.audiencias.map((e) => `<li>${icon('event')}<div class="t">${esc(e.summary)}<small>${fechaHora(e.start_at)}${e.location ? ' · ' + esc(e.location) : ''}</small>${e.description ? `<div class="desc">${esc(e.description)}</div>` : ''}</div></li>`).join('') : '<li class="meta">Sin eventos programados.</li>'}</ul>
     ${abierto ? `<details class="form" ${tab === 'calendario' ? 'open' : ''}><summary>${icon('add')}Programar audiencia o cita</summary><div class="grid2">
       <div><label for="at">Tipo</label><select id="at">${opts(c.proceso === 'conciliacion' ? ['Audiencia de conciliación', 'Entrevista con el solicitante', 'Firma del acta'] : ['Entrevista inicial', 'Entrega de asesoría', 'Cita de seguimiento'])}</select></div>
@@ -615,6 +623,7 @@ async function abu(casoId) {
     <aside aria-label="Panel del asistente Abu"><h1 style="font-size:24px">Asistente Abu</h1><p class="meta">Consulta la normativa venezolana, analiza documentos o redacta borradores. Abu permite hasta 50 consultas al día.</p>
       <div class="seg" role="group" aria-label="Herramienta de Abu"><button data-r="consulta" aria-pressed="true">Consulta y redacción</button><button data-r="documentos" aria-pressed="false">Analizar documento</button></div>
       <label for="caso">Expediente</label><select id="caso">${opts(casos.map((c) => [c.id, `${c.numero} · ${c.solicitante?.name || ''}`]), casoId, 'Elige el expediente…')}</select>
+      <div id="okA" class="okA" role="status"></div>
       <div class="puente"><b>1. Entrada</b> · Clio → Abu<button class="btn sec" id="ctx" style="width:100%;justify-content:center;margin-top:6px">${icon('content_copy')}Copiar contexto del caso</button><span class="meta">Pégalo en el chat de Abu.</span></div>
       <div class="puente"><b>2. Salida</b> · Abu → Clio
       <label for="tit">Título</label><select id="tit">${opts(['Análisis jurídico (Abu)', 'Análisis de documento (Abu)', 'Borrador sugerido por Abu', 'Consulta normativa (Abu)'])}</select>
@@ -638,13 +647,18 @@ async function abu(casoId) {
       toast(document.execCommand('copy') ? 'Contexto copiado: pégalo en Abu' : 'Texto seleccionado: cópialo con Ctrl+C y pégalo en Abu');
     }
   }));
+  // El título se elige solo según la fase del expediente: en redacción, lo de Abu es un borrador
+  const tituloPorFase = () => { const c = casos.find((x) => String(x.id) === $('#caso').value); if (c) $('#tit').value = c.faseActual === 3 ? 'Borrador sugerido por Abu' : 'Análisis jurídico (Abu)'; };
+  $('#caso').addEventListener('change', () => { tituloPorFase(); $('#okA').innerHTML = ''; });
+  tituloPorFase();
+  const listo = (msg) => { const c = casos.find((x) => String(x.id) === $('#caso').value); toast(msg); $('#okA').innerHTML = `${icon('check_circle')}<span>${esc(msg)} en <b>${esc(c?.numero || '')}</b>. <a href="#/caso/${$('#caso').value}">Volver al expediente</a></span>`; };
   // Atajo 1: el PDF de Abu va directo al expediente (Documentos + nota con su texto)
   const subirPdfAbu = (archivo) => act($('#pegarGuardar'), $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el PDF de Abu');
     if (!archivo) return;
     const fd = new FormData(); fd.append('archivo', archivo); fd.append('titulo', val('tit'));
     $('#zonaAbu').classList.add('cargando');
-    try { const r = await api(`/casos/${id}/abu-pdf`, { method: 'POST', form: fd }); toast(r.caracteres ? 'PDF de Abu guardado en Documentos y su texto como nota en Clio' : 'PDF de Abu guardado en Documentos (no tenía texto seleccionable)'); }
+    try { const r = await api(`/casos/${id}/abu-pdf`, { method: 'POST', form: fd }); listo(r.caracteres ? 'PDF de Abu guardado en Documentos y su texto como nota' : 'PDF de Abu guardado en Documentos'); }
     finally { $('#zonaAbu').classList.remove('cargando'); $('#pdfAbu').value = ''; }
   });
   $('#pdfAbu').addEventListener('change', () => subirPdfAbu($('#pdfAbu').files[0]));
@@ -660,12 +674,12 @@ async function abu(casoId) {
     catch { $('details').open = true; $('#txt').focus(); throw new Error('El navegador no dejó leer lo copiado: pégalo aquí abajo con Ctrl+V y pulsa Guardar'); }
     if (!texto.trim()) throw new Error('No hay nada copiado: en Abu, copia la respuesta y vuelve a pulsar');
     await api(`/casos/${id}/notas`, { method: 'POST', body: { titulo: val('tit'), texto } });
-    toast('Respuesta de Abu guardada como nota en Clio');
+    listo('Respuesta de Abu guardada como nota');
   }));
   $('#guardar').addEventListener('click', (ev) => act(ev.currentTarget, $('#eA'), async () => {
     const id = $('#caso').value; if (!id) throw new Error('Elige el expediente donde guardar el análisis');
     await api(`/casos/${id}/notas`, { method: 'POST', body: { titulo: val('tit'), texto: $('#txt').value } });
-    $('#txt').value = ''; toast('Análisis guardado como nota en Clio');
+    $('#txt').value = ''; listo('Análisis guardado como nota');
   }));
 }
 
