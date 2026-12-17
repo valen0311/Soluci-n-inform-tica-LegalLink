@@ -131,7 +131,13 @@ document.addEventListener('focusout', (ev) => {
 // Al volver a la ventana se recargan los datos (otro usuario pudo avanzar el expediente),
 // salvo que haya texto escrito sin guardar
 let ultimaVista = Date.now();
+// Al abrir el selector de archivos la ventana pierde el foco: al volver NO se refresca la pantalla,
+// porque eso reemplazaría el botón de subida y el archivo elegido se perdería
+let eligiendoArchivo = false;
+document.addEventListener('click', (e) => { if (e.target.matches?.('input[type=file]')) eligiendoArchivo = true; }, true);
+document.addEventListener('change', (e) => { if (e.target.matches?.('input[type=file]')) eligiendoArchivo = false; }, true);
 window.addEventListener('focus', () => {
+  if (eligiendoArchivo) { eligiendoArchivo = false; ultimaVista = Date.now(); return; }
   if (!ME || Date.now() - ultimaVista < 3000) return;
   // No refrescar si la persona dejó algo a medias: texto escrito, una opción marcada o una lista cambiada
   const escrito = $$('#main textarea, #main input:not([type=checkbox]):not([type=radio]):not([type=date]):not([type=search]):not([type=file])').some((x) => x.value && x.value !== x.defaultValue)
